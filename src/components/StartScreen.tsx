@@ -1,4 +1,5 @@
-import { Moon, Play, Sun, Sunset, TrainFront, MapPin } from 'lucide-react';
+import type { ChangeEvent } from 'react';
+import { Moon, Play, Sun, Sunset, TrainFront, MapPin, Upload, X } from 'lucide-react';
 import { ROUTE_LIST } from '../data/routes';
 import { TRAIN_LIST } from '../data/trains';
 import type { RouteId, SimConfig, TimeOfDay, TrainId } from '../types/sim';
@@ -24,15 +25,40 @@ export function StartScreen({ config, onChange, onStart }: StartScreenProps) {
     });
   };
 
+  const handleModelUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (config.customModelUrl) {
+      URL.revokeObjectURL(config.customModelUrl);
+    }
+    const url = URL.createObjectURL(file);
+    onChange({
+      ...config,
+      customModelUrl: url,
+      customModelName: file.name,
+    });
+  };
+
+  const clearCustomModel = () => {
+    if (config.customModelUrl) {
+      URL.revokeObjectURL(config.customModelUrl);
+    }
+    onChange({
+      ...config,
+      customModelUrl: null,
+      customModelName: null,
+    });
+  };
+
   return (
     <main className="start-screen">
       <div className="start-container">
         <header className="start-header">
           <div className="brand-block">
-            <span className="brand-jp">日本鉄道シミュレーター</span>
+            <span className="brand-jp">日本鉄道シミュレーター • 1:1 GPS JAPAN</span>
             <h1 className="brand-title">NIHON RAIL 3D</h1>
             <p className="brand-sub">
-              Realistische Zugsimulation durch Tokyo und entlang des Mount Fuji
+              1:1 GPS-Strecken durch Japan mit echten GSI-Luftbildern, allen Original-Stationen &amp; Street-View-Anbindung
             </p>
           </div>
           <div className="key-hints" style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
@@ -40,11 +66,39 @@ export function StartScreen({ config, onChange, onStart }: StartScreenProps) {
           </div>
         </header>
 
-        {/* 1. Train Selection */}
+        {/* 1. Train Selection + Free GLB/GLTF Upload */}
         <section className="section-block" aria-label="Zugauswahl">
-          <div className="section-label">
-            <TrainFront size={15} />
-            <span>1. Zug wählen</span>
+          <div className="section-label" style={{ justifyContent: 'space-between' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <TrainFront size={15} />
+              <span>1. Zug wählen</span>
+            </span>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              {config.customModelName ? (
+                <span className="time-pill active" style={{ padding: '4px 10px', fontSize: '0.74rem' }}>
+                  <span>3D-Modell: {config.customModelName}</span>
+                  <button
+                    type="button"
+                    onClick={clearCustomModel}
+                    aria-label="Eigenes 3D-Modell entfernen"
+                    style={{ display: 'inline-flex', marginLeft: 4 }}
+                  >
+                    <X size={13} />
+                  </button>
+                </span>
+              ) : (
+                <label className="time-pill" style={{ padding: '4px 10px', fontSize: '0.74rem', cursor: 'pointer' }}>
+                  <Upload size={13} />
+                  <span>Eigenes .glb/.gltf Modell laden (z. B. TurboSquid Free)</span>
+                  <input
+                    type="file"
+                    accept=".glb,.gltf"
+                    onChange={handleModelUpload}
+                    style={{ display: 'none' }}
+                  />
+                </label>
+              )}
+            </div>
           </div>
           <div className="card-grid-3">
             {TRAIN_LIST.map((train) => {
@@ -87,7 +141,7 @@ export function StartScreen({ config, onChange, onStart }: StartScreenProps) {
         <section className="section-block" aria-label="Streckenauswahl">
           <div className="section-label">
             <MapPin size={15} />
-            <span>2. Strecke wählen (1:2 Korridor)</span>
+            <span>2. 1:1 GPS-Strecke wählen (echte Koordinaten &amp; alle Stationen)</span>
           </div>
           <div className="card-grid-3">
             {ROUTE_LIST.map((route) => {
@@ -112,7 +166,7 @@ export function StartScreen({ config, onChange, onStart }: StartScreenProps) {
                   <div className="card-meta">
                     <span>{route.stations.length} Stationen</span>
                     <span>•</span>
-                    <span>{route.hasMtFuji ? 'Mt. Fuji Sicht' : route.environment === 'subway' ? 'Tunnel' : 'Tokyo Skyline'}</span>
+                    <span>{route.hasMtFuji ? 'GSI Luftbild & Mt. Fuji' : '1:1 Tokyo U-Bahn'}</span>
                   </div>
                 </button>
               );

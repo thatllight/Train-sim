@@ -137,7 +137,6 @@ export class WorldStreamer {
   private railMat: THREE.MeshStandardMaterial;
   private concreteMat: THREE.MeshStandardMaterial;
   private ballastMat: THREE.MeshStandardMaterial;
-  private urbanRoadMat: THREE.MeshStandardMaterial;
   private mastMat: THREE.MeshStandardMaterial;
   private buildingMat: THREE.MeshStandardMaterial;
   private sakuraMat: THREE.MeshStandardMaterial;
@@ -148,8 +147,6 @@ export class WorldStreamer {
   private neonMats: THREE.MeshBasicMaterial[];
   private stopLineTex: THREE.CanvasTexture;
   private windowTex: THREE.CanvasTexture;
-  private grassMat: THREE.MeshStandardMaterial;
-  private riceFieldMat: THREE.MeshStandardMaterial;
   private waterMat: THREE.MeshStandardMaterial;
   private trussMat: THREE.MeshStandardMaterial;
 
@@ -213,14 +210,6 @@ export class WorldStreamer {
       roughnessMap: this.asphaltPbr.roughnessMap,
       roughness: 1.0,
     });
-    this.urbanRoadMat = new THREE.MeshStandardMaterial({
-      map: this.asphaltPbr.map,
-      normalMap: this.asphaltPbr.normalMap,
-      normalScale: new THREE.Vector2(0.95, 0.95),
-      roughnessMap: this.asphaltPbr.roughnessMap,
-      roughness: 1.0,
-      metalness: 0.08,
-    });
     this.mastMat = new THREE.MeshStandardMaterial({
       color: '#6C7580',
       metalness: 0.55,
@@ -264,21 +253,6 @@ export class WorldStreamer {
       new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.75, 0.2), toneMapped: false }),
       new THREE.MeshBasicMaterial({ color: new THREE.Color(0.65, 2.4, 0.55), toneMapped: false }),
     ];
-
-    this.grassMat = new THREE.MeshStandardMaterial({
-      map: this.grassPbr.map,
-      normalMap: this.grassPbr.normalMap,
-      normalScale: new THREE.Vector2(0.18, 0.18),
-      roughnessMap: this.grassPbr.roughnessMap,
-      roughness: 1.0,
-    });
-    this.riceFieldMat = new THREE.MeshStandardMaterial({
-      map: this.ricePbr.map,
-      normalMap: this.ricePbr.normalMap,
-      normalScale: new THREE.Vector2(0.16, 0.16),
-      roughness: 0.65,
-      metalness: 0.06,
-    });
     this.waterMat = new THREE.MeshStandardMaterial({
       color: timeOfDay === 'night' ? '#0C1F38' : timeOfDay === 'sunset' ? '#A46F5A' : '#2C6FA8',
       normalMap: this.grassPbr.normalMap,
@@ -620,17 +594,8 @@ export class WorldStreamer {
     rand: () => number,
     dummy: THREE.Object3D
   ): void {
-    const midPt = getTrackPoint(this.route, startS + CHUNK_LENGTH * 0.5);
-
-    // Cracked, wet/puddle roughness-masked urban asphalt
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(240, CHUNK_LENGTH + 4),
-      this.urbanRoadMat
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.set(midPt.x, 0, midPt.z);
-    ground.receiveShadow = true;
-    group.add(ground);
+    // Real 1:1 GSI Japan aerial satellite tiles (JapanMapTiles) provide the continuous ground below!
+    void startS;
 
     const bldgCount = 16;
     const buildings = new THREE.InstancedMesh(this.buildingGeo, this.buildingMat, bldgCount);
@@ -732,16 +697,16 @@ export class WorldStreamer {
     const midPt = getTrackPoint(this.route, startS + CHUNK_LENGTH * 0.5);
     const isRiver = isRiverBridgeAt(this.route, startS + 50);
 
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(520, CHUNK_LENGTH + 4),
-      isRiver ? this.waterMat : this.grassMat
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.set(midPt.x, 0, midPt.z);
-    ground.receiveShadow = true;
-    group.add(ground);
-
     if (isRiver) {
+      const riverWater = new THREE.Mesh(
+        new THREE.PlaneGeometry(360, CHUNK_LENGTH + 8),
+        this.waterMat
+      );
+      riverWater.rotation.set(-Math.PI / 2, 0, -midPt.heading);
+      riverWater.position.set(midPt.x, 0.12, midPt.z);
+      riverWater.receiveShadow = true;
+      group.add(riverWater);
+
       const trussCount = 4;
       for (let i = 0; i < trussCount; i++) {
         const s = startS + (i + 0.5) * (CHUNK_LENGTH / trussCount);
@@ -770,17 +735,6 @@ export class WorldStreamer {
         group.add(archGroup);
       }
       return;
-    }
-
-    for (const side of [-1, 1]) {
-      const paddy = new THREE.Mesh(
-        new THREE.PlaneGeometry(85, CHUNK_LENGTH * 0.86),
-        this.riceFieldMat
-      );
-      paddy.rotation.x = -Math.PI / 2;
-      paddy.position.set(midPt.x + side * 68, 0.08, midPt.z);
-      paddy.receiveShadow = true;
-      group.add(paddy);
     }
 
     const houseCount = 12;

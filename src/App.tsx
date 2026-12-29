@@ -7,6 +7,7 @@ import type { HudSnapshot, NotchValue, SimConfig } from './types/sim';
 
 function createInitialHud(config: SimConfig): HudSnapshot {
   const route = ROUTES[config.routeId];
+  const startSt = route.stations[0];
   return {
     speedKmh: 0,
     speedLimitKmh: route.defaultLimitKmh,
@@ -14,6 +15,9 @@ function createInitialHud(config: SimConfig): HudSnapshot {
     notch: 0,
     distanceM: 0,
     totalLengthM: route.totalLengthM,
+    gpsLat: startSt?.lat ?? 35.6812,
+    gpsLon: startSt?.lon ?? 139.7671,
+    headingDeg: 0,
     nextStation: route.stations[1] ?? null,
     distanceToNextStationM: route.stations[1]?.distanceM ?? 0,
     cameraMode: 'cockpit',
@@ -79,6 +83,7 @@ export default function App() {
         config={config}
         hud={hud}
         onSelectNotch={(n: NotchValue) => engineRef.current?.setNotch(n)}
+        onJumpStation={(idx: number) => engineRef.current?.jumpToStation(idx)}
         onToggleCamera={() => engineRef.current?.toggleCamera()}
         onToggleHeadlights={() => engineRef.current?.toggleHeadlights()}
         onToggleWipers={() => engineRef.current?.toggleWipers()}

@@ -5,7 +5,9 @@ import { TRAINS } from '../data/trains';
 import { TrainPhysics } from '../sim/physics';
 import { getTrackPoint } from '../sim/trackMath';
 import type { CameraMode, HudSnapshot, NotchValue, SimConfig } from '../types/sim';
+import { loadCustomTrainModel } from './CustomModelLoader';
 import { createEnvironment, type EnvironmentRig } from './EnvironmentSky';
+import { JapanMapTiles } from './JapanMapTiles';
 import { PostPipeline } from './PostPipeline';
 import { buildCockpitInterior, buildTrainConsist, type CockpitRig, type TrainRig } from './TrainModels';
 import { WorldStreamer } from './WorldStreamer';
@@ -25,6 +27,7 @@ export class SimEngine {
   private trainRig: TrainRig;
   private cockpitRig: CockpitRig;
   private worldStreamer: WorldStreamer;
+  private mapTiles: JapanMapTiles;
   private envRig: EnvironmentRig;
 
   private cameraMode: CameraMode = 'cockpit';
@@ -97,8 +100,9 @@ export class SimEngine {
       },
     });
 
-    // Environment (14° warm sun + Mt. Fuji), World Streamer (PBR + planar reflections), High-Poly Train & Cockpit
+    // Environment (14° warm sun + 1:1 GPS Mt. Fuji), 1:1 GSI Japan Satellite Tiles, World Streamer, High-Poly Train & Cockpit
     this.envRig = createEnvironment(this.scene, routeDef, config.timeOfDay);
+    this.mapTiles = new JapanMapTiles(this.scene, config.timeOfDay, routeDef.environment === 'subway');
     this.worldStreamer = new WorldStreamer(this.scene, routeDef, config.timeOfDay);
     this.trainRig = buildTrainConsist(
       trainSpec,
@@ -109,10 +113,25 @@ export class SimEngine {
       this.scene.add(car);
     }
 
+    // Optional custom free .glb/.gltf train model uploaded from Start Screen (e.g. TurboSquid Free)
+    if (config.customModelUrl) {
+      void loadCustomTrainModel(config.customModelUrl, trainSpec).then((loadedCar) => {
+        if (!loadedCar || this.disposed) return;
+        for (let i = 0; i < this.trainRig.cars.length; i++) {
+          const car = this.trainRig.cars[i];
+          const keep = car.children.filter(
+            (ch) => ch === this.trainRig.headlightBeam || ch === this.trainRig.headlightTarget
+          );
+          car.clear();
+          for (const k of keep) car.add(k);
+          car.add(i === 0 ? loadedCar : loadedCar.clone());
+        }
+      });
+    }
+
     this.cockpitRig = buildCockpitInterior(trainSpec);
     this.camera.add(this.cockpitRig.group);
 
-    // Start in clean cockpit mode (lead car exterior hidden so it never clips the driver view)
     this.trainRig.setLeadExteriorVisible(false);
     this.cockpitRig.group.visible = true;
 
@@ -122,11 +141,25 @@ export class SimEngine {
     // 4, 9, 10, 11, 12: Full HDR Post-Processing Pipeline
     this.postPipeline = new PostPipeline(this.renderer, this.scene, this.camera, width, height);
 
+    const startPt = getTrackPoint(routeDef, this.physics.distanceM);
+    this.mapTiles.update(startPt.lat, startPt.lon, routeDef.environment === 'subway');
     this.updateTrainTransform();
     this.updateCamera(0, 0.016);
     this.bindEvents();
     this.emitHudSnapshot();
     this.startLoop();
+  }
+
+  public jumpToStation(stationIndex: number): void {
+    this.sound.init();
+    this.physics.jumpToStation(stationIndex);
+    this.chaseInitialized = false;
+    this.worldStreamer.update(this.physics.distanceM);
+    const routeDef = ROUTES[this.config.routeId];
+    const pt = getTrackPoint(routeDef, this.physics.distanceM);
+    this.mapTiles.update(pt.lat, pt.lon, routeDef.environment === 'subway');
+    this.updateTrainTransform();
+    this.emitHudSnapshot();
   }
 
   public setNotch(notch: NotchValue): void {
@@ -375,6 +408,8 @@ export class SimEngine {
     const routeDef = ROUTES[this.config.routeId];
     const limit = this.physics.speedLimitKmh;
     const speedKmh = this.physics.speedKmh;
+    const pt = getTrackPoint(routeDef, this.physics.distanceM);
+    const headingDeg = ((THREE.MathUtils.radToDeg(pt.heading) % 360) + 360) % 360;
 
     this.onHudUpdate({
       speedKmh,
@@ -383,6 +418,9 @@ export class SimEngine {
       notch: this.physics.notch,
       distanceM: this.physics.distanceM,
       totalLengthM: routeDef.totalLengthM,
+      gpsLat: pt.lat,
+      gpsLon: pt.lon,
+      headingDeg,
       nextStation: this.physics.nextStation,
       distanceToNextStationM: this.physics.distanceToNextStationM,
       cameraMode: this.cameraMode,
@@ -420,6 +458,8 @@ export class SimEngine {
 
       // Step simulation
       this.physics.update(dt);
+      const curPt = getTrackPoint(routeDef, this.physics.distanceM);
+      this.mapTiles.update(curPt.lat, curPt.lon, routeDef.environment === 'subway');
       this.worldStreamer.update(this.physics.distanceM);
       this.updateTrainTransform();
       this.trainRig.updateDynamic(this.physics.speedMs, dt, this.physics.notch, now * 0.001);
@@ -451,6 +491,7 @@ export class SimEngine {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.unbindEvents();
     this.postPipeline.dispose();
+    this.mapTiles.dispose();
     this.worldStreamer.dispose();
     this.envRig.dispose();
     this.sound.dispose();

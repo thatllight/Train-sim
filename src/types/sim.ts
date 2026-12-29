@@ -18,14 +18,14 @@ export interface TrainSpec {
   japaneseName: string;
   subtitle: string;
   maxSpeedKmh: number;
-  maxAccelMs2: number;      // Max acceleration at P4 (m/s^2)
-  maxBrakeMs2: number;      // Max service braking at B4 (m/s^2)
-  emergencyBrakeMs2: number; // Emergency braking at EB (m/s^2)
-  dragCoeff: number;        // Aerodynamic drag factor
+  maxAccelMs2: number;
+  maxBrakeMs2: number;
+  emergencyBrakeMs2: number;
+  dragCoeff: number;
   carCount: number;
-  carLength: number;        // meters
-  carWidth: number;         // meters
-  carHeight: number;        // meters
+  carLength: number;
+  carWidth: number;
+  carHeight: number;
   primaryColor: string;
   secondaryColor: string;
   accentColor: string;
@@ -39,9 +39,11 @@ export interface StationDef {
   name: string;
   japaneseName: string;
   code: string;
-  distanceM: number;        // Stop line position along track (meters)
+  lat: number;
+  lon: number;
+  distanceM: number; // 1:1 cumulative track distance in meters (computed from GPS spline)
   platformSide: 'left' | 'right' | 'both';
-  platformLength: number;   // meters
+  platformLength: number;
 }
 
 export interface SpeedLimitZone {
@@ -68,7 +70,7 @@ export interface StopEvaluation {
   stationId: string;
   stationName: string;
   stationJp: string;
-  errorMeters: number;      // signed: negative = short, positive = overshoot
+  errorMeters: number;
   absErrorMeters: number;
   stars: 0 | 1 | 2 | 3;
   points: number;
@@ -82,6 +84,8 @@ export interface SimConfig {
   trainId: TrainId;
   routeId: RouteId;
   timeOfDay: TimeOfDay;
+  customModelUrl?: string | null;
+  customModelName?: string | null;
 }
 
 export interface HudSnapshot {
@@ -91,6 +95,9 @@ export interface HudSnapshot {
   notch: NotchValue;
   distanceM: number;
   totalLengthM: number;
+  gpsLat: number;
+  gpsLon: number;
+  headingDeg: number;
   nextStation: StationDef | null;
   distanceToNextStationM: number;
   cameraMode: CameraMode;

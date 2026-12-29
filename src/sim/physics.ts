@@ -81,6 +81,19 @@ export class TrainPhysics {
     this.notch = -5;
   }
 
+  public jumpToStation(stationIndex: number): void {
+    const idx = Math.max(0, Math.min(this.route.stations.length - 1, stationIndex));
+    const st = this.route.stations[idx];
+    if (!st) return;
+    this.distanceM = st.distanceM;
+    this.speedMs = 0;
+    this.notch = 0;
+    this.stationPhase = 'driving';
+    this.dwellRemainingS = 0;
+    this.hasshaPlayedForStation = false;
+    this.nextStationIndex = Math.min(this.route.stations.length - 1, idx + 1);
+  }
+
   public update(dt: number): void {
     const clampedDt = Math.min(dt, 0.05);
 

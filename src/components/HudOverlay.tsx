@@ -2,6 +2,8 @@ import {
   Bell,
   Camera,
   CloudRain,
+  Compass,
+  ExternalLink,
   Lightbulb,
   LogOut,
   RotateCcw,
@@ -17,6 +19,7 @@ interface HudOverlayProps {
   config: SimConfig;
   hud: HudSnapshot;
   onSelectNotch: (n: NotchValue) => void;
+  onJumpStation: (stationIndex: number) => void;
   onToggleCamera: () => void;
   onToggleHeadlights: () => void;
   onToggleWipers: () => void;
@@ -52,6 +55,7 @@ export function HudOverlay({
   config,
   hud,
   onSelectNotch,
+  onJumpStation,
   onToggleCamera,
   onToggleHeadlights,
   onToggleWipers,
@@ -63,6 +67,8 @@ export function HudOverlay({
   const route = ROUTES[config.routeId];
   const train = TRAINS[config.trainId];
   const progressPct = Math.min(100, Math.max(0, (hud.distanceM / hud.totalLengthM) * 100));
+
+  const streetViewUrl = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${hud.gpsLat.toFixed(6)},${hud.gpsLon.toFixed(6)}&heading=${Math.round(hud.headingDeg)}`;
 
   const showStopBanner =
     hud.stationPhase === 'doors_open' ||
@@ -103,8 +109,8 @@ export function HudOverlay({
           </div>
         </div>
 
-        {/* Minimalist Route Progress Strip (Mini-Streckenleiste) */}
-        <div className="hud-route-strip">
+        {/* 1:1 GPS Route Progress Strip + Live Coordinates & Street View */}
+        <div className="hud-route-strip hud-interactive">
           <div className="route-strip-header">
             <span>{route.name} • {train.name}</span>
             <span style={{ fontFamily: 'var(--font-mono)' }}>
@@ -117,19 +123,76 @@ export function HudOverlay({
               className="route-strip-fill"
               style={{ width: `${progressPct}%`, backgroundColor: route.lineColor }}
             />
-            {route.stations.map((st) => {
+            {route.stations.map((st, idx) => {
               const pct = (st.distanceM / hud.totalLengthM) * 100;
               const passed = hud.distanceM >= st.distanceM - 5;
               return (
-                <div
+                <button
                   key={st.id}
+                  type="button"
                   className={`route-strip-dot ${passed ? 'passed' : ''}`}
                   style={{ left: `${pct}%` }}
-                  title={`${st.name} (${st.japaneseName})`}
+                  title={`Springe zu ${st.code} ${st.name} (${st.japaneseName})`}
+                  onClick={() => onJumpStation(idx)}
                 />
               );
             })}
             <div className="route-strip-train" style={{ left: `${progressPct}%` }} />
+          </div>
+          <div className="route-strip-header" style={{ fontSize: '0.68rem', fontFamily: 'var(--font-mono)' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Compass size={11} />
+              {hud.gpsLat.toFixed(4)}° N, {hud.gpsLon.toFixed(4)}° E
+            </span>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <select
+                id="select-jump-station"
+                aria-label="Zur Station springen"
+                defaultValue=""
+                onChange={(e) => {
+                  const idx = Number(e.target.value);
+                  if (!Number.isNaN(idx)) onJumpStation(idx);
+                  e.target.value = '';
+                }}
+                style={{
+                  background: 'rgba(255,255,255,0.08)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 4,
+                  padding: '2px 6px',
+                  fontSize: '0.68rem',
+                  fontFamily: 'var(--font-sans)',
+                  cursor: 'pointer',
+                }}
+              >
+                <option value="" disabled style={{ color: '#000' }}>
+                  Station wählen…
+                </option>
+                {route.stations.map((st, idx) => (
+                  <option key={st.id} value={idx} style={{ color: '#000' }}>
+                    {st.code} {st.name} ({st.japaneseName})
+                  </option>
+                ))}
+              </select>
+              <a
+                id="link-street-view"
+                href={streetViewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  color: '#60a5fa',
+                  textDecoration: 'none',
+                  fontWeight: 600,
+                }}
+                title="Echte Google Street View an der aktuellen 1:1 GPS-Position öffnen"
+              >
+                <span>Street View</span>
+                <ExternalLink size={11} />
+              </a>
+            </div>
           </div>
         </div>
 
@@ -268,7 +331,7 @@ export function HudOverlay({
             </button>
           </div>
           <div className="key-hints">
-            W/S · Hebel &nbsp;|&nbsp; Space · EB &nbsp;|&nbsp; {hud.cameraMode === 'chase' ? 'Maus · Kamera schwenken' : 'C · Außenansicht'} &nbsp;|&nbsp; {hud.fps} FPS
+            W/S · Hebel &nbsp;|&nbsp; Space · EB &nbsp;|&nbsp; {hud.cameraMode === 'chase' ? 'Maus · Schwenken (Doppelklick Reset)' : 'C · Außenansicht'} &nbsp;|&nbsp; {hud.fps} FPS
           </div>
         </div>
       </div>

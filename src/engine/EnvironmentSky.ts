@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { gpsToWorld, JAPAN_LANDMARKS } from '../sim/geo';
 import type { RouteDef, TimeOfDay } from '../types/sim';
 import { createRockPbr, type PbrTextureSet } from './ProceduralTextures';
 
@@ -262,7 +263,9 @@ export function createEnvironment(
     scene.add(fujiGroup);
   }
 
-  const update = (playerPos: THREE.Vector3, routeProgress: number) => {
+  const fujiWorld = gpsToWorld(JAPAN_LANDMARKS.mtFuji.lat, JAPAN_LANDMARKS.mtFuji.lon);
+
+  const update = (playerPos: THREE.Vector3, _routeProgress: number) => {
     skyDome.position.copy(playerPos);
 
     // Keep shadow frustum centered around the player train for crisp long 14° shadows
@@ -278,11 +281,23 @@ export function createEnvironment(
     celestialOrb.lookAt(playerPos);
 
     if (fujiGroup) {
-      const lateralX = 480 - routeProgress * 340;
-      const forwardZ = -1950 + routeProgress * 240;
-      const scale = 0.82 + routeProgress * 0.22;
-      fujiGroup.position.set(playerPos.x + lateralX, -28, playerPos.z + forwardZ);
-      fujiGroup.scale.setScalar(scale);
+      // Exact 1:1 geographic bearing & distance from the player's real GPS position to Mt. Fuji!
+      const dx = fujiWorld.x - playerPos.x;
+      const dz = fujiWorld.z - playerPos.z;
+      const realDistM = Math.max(12000, Math.hypot(dx, dz));
+      const dirX = dx / realDistM;
+      const dirZ = dz / realDistM;
+
+      // Project Mt. Fuji onto the sky-horizon distance (2000m) along its EXACT real compass vector,
+      // scaling its angular height realistically (huge near Shin-Fuji ~24km, delicate silhouette from Tokyo ~100km)
+      const visualDist = 2000;
+      const angularScale = THREE.MathUtils.clamp((32000 / realDistM) * 0.72, 0.36, 1.35);
+      fujiGroup.position.set(
+        playerPos.x + dirX * visualDist,
+        -26,
+        playerPos.z + dirZ * visualDist
+      );
+      fujiGroup.scale.setScalar(angularScale);
     }
   };
 
