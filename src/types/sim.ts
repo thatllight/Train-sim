@@ -1,7 +1,28 @@
-export type TrainId = 'metro' | 'yamanote' | 'shinkansen';
-export type RouteId = 'ginza' | 'yamanote' | 'tokaido';
+export type TrainId =
+  | 'metro'
+  | 'yamanote'
+  | 'chuo'
+  | 'osaka323'
+  | 'shinkansen'
+  | 'e5_hayabusa'
+  | 'e7_kagayaki'
+  | 'kyushu800'
+  | 'h5_hokkaido';
+
+export type RouteId =
+  | 'ginza'
+  | 'yamanote'
+  | 'chuo'
+  | 'tokaido'
+  | 'tohoku'
+  | 'hokuriku'
+  | 'osaka_loop'
+  | 'kyushu'
+  | 'hokkaido';
+
 export type TimeOfDay = 'day' | 'sunset' | 'night';
 export type CameraMode = 'cockpit' | 'chase';
+export type DriveMode = 'station' | 'free';
 
 /**
  * Master controller notch:
@@ -41,7 +62,7 @@ export interface StationDef {
   code: string;
   lat: number;
   lon: number;
-  distanceM: number; // 1:1 cumulative track distance in meters (computed from GPS spline)
+  distanceM: number; // 1:1 cumulative track distance in meters
   platformSide: 'left' | 'right' | 'both';
   platformLength: number;
 }
@@ -55,6 +76,7 @@ export interface RouteDef {
   id: RouteId;
   name: string;
   japaneseName: string;
+  region: string;
   subtitle: string;
   lineColor: string;
   environment: 'subway' | 'urban' | 'shinkansen';
@@ -64,6 +86,7 @@ export interface RouteDef {
   stations: StationDef[];
   description: string;
   hasMtFuji: boolean;
+  recommendedTrain: TrainId;
 }
 
 export interface StopEvaluation {
@@ -83,6 +106,8 @@ export type StationPhase = 'driving' | 'doors_open' | 'departing' | 'finished';
 export interface SimConfig {
   trainId: TrainId;
   routeId: RouteId;
+  startStationIndex: number;
+  driveMode: DriveMode;
   timeOfDay: TimeOfDay;
   customModelUrl?: string | null;
   customModelName?: string | null;
@@ -98,6 +123,7 @@ export interface HudSnapshot {
   gpsLat: number;
   gpsLon: number;
   headingDeg: number;
+  driveMode: DriveMode;
   nextStation: StationDef | null;
   distanceToNextStationM: number;
   cameraMode: CameraMode;

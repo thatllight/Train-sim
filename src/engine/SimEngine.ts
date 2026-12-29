@@ -89,21 +89,32 @@ export class SimEngine {
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.15, 3600);
     this.scene.add(this.camera);
 
-    // Audio & Physics
+    // Audio & Physics (supports Start Station & Station vs. Free Drive Mode)
     this.sound = new SoundEngine(config.trainId, config.routeId);
-    this.physics = new TrainPhysics(trainSpec, routeDef, {
-      onDoorOpen: () => {
-        this.sound.playDoorChime();
+    this.physics = new TrainPhysics(
+      trainSpec,
+      routeDef,
+      {
+        onDoorOpen: () => {
+          this.sound.playDoorChime();
+        },
+        onHasshaMelody: () => {
+          this.sound.playHasshaMelody();
+        },
       },
-      onHasshaMelody: () => {
-        this.sound.playHasshaMelody();
-      },
-    });
+      config.startStationIndex,
+      config.driveMode
+    );
 
     // Environment (14° warm sun + 1:1 GPS Mt. Fuji), Crisp 3D Ground & Real Tokyo Landmarks, World Streamer, High-Poly Train & Cockpit
     this.envRig = createEnvironment(this.scene, routeDef, config.timeOfDay);
     this.mapTiles = new JapanMapTiles(this.scene, routeDef, config.timeOfDay);
-    this.worldStreamer = new WorldStreamer(this.scene, routeDef, config.timeOfDay);
+    this.worldStreamer = new WorldStreamer(
+      this.scene,
+      routeDef,
+      config.timeOfDay,
+      config.driveMode
+    );
     this.trainRig = buildTrainConsist(
       trainSpec,
       config.timeOfDay,
@@ -421,6 +432,7 @@ export class SimEngine {
       gpsLat: pt.lat,
       gpsLon: pt.lon,
       headingDeg,
+      driveMode: this.config.driveMode,
       nextStation: this.physics.nextStation,
       distanceToNextStationM: this.physics.distanceToNextStationM,
       cameraMode: this.cameraMode,
@@ -461,6 +473,12 @@ export class SimEngine {
       const curPt = getTrackPoint(routeDef, this.physics.distanceM);
       this.mapTiles.update(curPt.x, curPt.z);
       this.worldStreamer.update(this.physics.distanceM);
+      this.worldStreamer.updateStationAnimations(
+        this.physics.stationPhase,
+        this.physics.dwellRemainingS,
+        this.physics.nextStation?.id ?? null,
+        now * 0.001
+      );
       this.updateTrainTransform();
       this.trainRig.updateDynamic(this.physics.speedMs, dt, this.physics.notch, now * 0.001);
       this.updateCamera(now * 0.001, dt);

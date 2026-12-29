@@ -7,19 +7,23 @@ import type { HudSnapshot, NotchValue, SimConfig } from './types/sim';
 
 function createInitialHud(config: SimConfig): HudSnapshot {
   const route = ROUTES[config.routeId];
-  const startSt = route.stations[0];
+  const startIdx = Math.max(0, Math.min(route.stations.length - 1, config.startStationIndex));
+  const startSt = route.stations[startIdx] ?? route.stations[0];
+  const nextSt = route.stations[Math.min(route.stations.length - 1, startIdx + 1)] ?? null;
+
   return {
     speedKmh: 0,
     speedLimitKmh: route.defaultLimitKmh,
     isOverspeed: false,
     notch: 0,
-    distanceM: 0,
+    distanceM: startSt?.distanceM ?? 0,
     totalLengthM: route.totalLengthM,
     gpsLat: startSt?.lat ?? 35.6812,
     gpsLon: startSt?.lon ?? 139.7671,
     headingDeg: 0,
-    nextStation: route.stations[1] ?? null,
-    distanceToNextStationM: route.stations[1]?.distanceM ?? 0,
+    driveMode: config.driveMode,
+    nextStation: nextSt,
+    distanceToNextStationM: nextSt && startSt ? Math.max(0, nextSt.distanceM - startSt.distanceM) : 0,
     cameraMode: 'cockpit',
     headlightsOn: route.environment === 'subway' || config.timeOfDay !== 'day',
     wipersOn: false,
@@ -39,6 +43,8 @@ export default function App() {
   const [config, setConfig] = useState<SimConfig>({
     trainId: 'shinkansen',
     routeId: 'tokaido',
+    startStationIndex: 0,
+    driveMode: 'station',
     timeOfDay: 'day',
   });
   const [isDriving, setIsDriving] = useState(false);

@@ -339,17 +339,19 @@ export function buildTrainConsist(
     opacity: 0.92,
   });
 
-  const destLabel =
-    spec.id === 'metro'
-      ? '銀座線 渋谷'
-      : spec.id === 'yamanote'
-        ? '山手線 内回り'
-        : 'のぞみ N700S';
-  const destTex = createDestinationTexture(
-    destLabel,
-    '#0E1217',
-    spec.id === 'yamanote' ? '#80C342' : spec.id === 'metro' ? '#FFB020' : '#4CC9F0'
-  );
+  const destLabels: Record<string, string> = {
+    metro: '銀座線 渋谷',
+    yamanote: '山手線 内回り',
+    chuo: '中央線 快速',
+    osaka323: '大阪環状線',
+    shinkansen: 'のぞみ N700S',
+    e5_hayabusa: 'はやぶさ E5',
+    e7_kagayaki: 'かがやき E7',
+    kyushu800: 'つばめ 800',
+    h5_hokkaido: 'はやぶさ H5',
+  };
+  const destLabel = destLabels[spec.id] ?? spec.japaneseName;
+  const destTex = createDestinationTexture(destLabel, '#0E1217', spec.accentColor);
   const destMat = new THREE.MeshBasicMaterial({ map: destTex });
 
   const { carLength: L, carWidth: W, carHeight: H } = spec;
@@ -542,97 +544,143 @@ export function buildTrainConsist(
       return noseGroup;
     };
 
-    // Lead car front face / aerodynamic nose
-    if (isLead) {
-      const frontZ = -L / 2 + 0.2;
-      if (spec.noseStyle === 'shinkansen') {
-        const leadNose = buildN700SNose(false);
-        leadNose.position.z = mainBody.position.z - mainLen * 0.5 + 0.04;
-        car.add(leadNose);
-      } else if (spec.noseStyle === 'commuter') {
-        // JR East E235 iconic black glass face with glowing Yamanote green bezel
-        const greenFrame = new THREE.Mesh(
-          new THREE.BoxGeometry(W * 0.96, H - 0.86, 0.16),
+    // Helper to build a crisp, proud front/rear cab face with panoramic front window,
+    // wipers, LED destination sign, and headlights/taillights (never buried in bevel!)
+    const buildCabEndFace = (isRearTail: boolean) => {
+      const cabGroup = new THREE.Group();
+      const lampMat = isRearTail ? taillightMat : headlightMat;
+
+      if (spec.noseStyle === 'commuter') {
+        // JR East E235 / E233 / JR West 323 modern front face with colored outer frame + black glass mask
+        const outerFrame = new THREE.Mesh(
+          new THREE.BoxGeometry(W * 1.0, H - 0.84, 0.14),
           accentMat
         );
-        greenFrame.position.set(0, 0.82 + (H - 0.72) / 2, frontZ - 0.04);
-        car.add(greenFrame);
+        outerFrame.position.set(0, 0.82 + (H - 0.72) / 2, -0.04);
+        cabGroup.add(outerFrame);
 
         const blackFace = new THREE.Mesh(
-          new THREE.BoxGeometry(W * 0.82, H - 1.16, 0.18),
+          new THREE.BoxGeometry(W * 0.86, H - 1.12, 0.16),
           secondaryMat
         );
-        blackFace.position.set(0, 0.86 + (H - 0.72) / 2, frontZ - 0.08);
-        car.add(blackFace);
+        blackFace.position.set(0, 0.84 + (H - 0.72) / 2, -0.08);
+        cabGroup.add(blackFace);
 
-        const windshield = new THREE.Mesh(
-          new THREE.BoxGeometry(W * 0.76, 1.12, 0.1),
+        // Large panoramic front window (clearly visible glossy dark glass + subtle silver frame)
+        const winFrame = new THREE.Mesh(
+          new THREE.BoxGeometry(W * 0.82, 1.24, 0.08),
+          wheelSteelMat
+        );
+        winFrame.position.set(0, 2.52, -0.15);
+        cabGroup.add(winFrame);
+
+        const frontGlass = new THREE.Mesh(
+          new THREE.BoxGeometry(W * 0.76, 1.14, 0.1),
           darkGlassMat
         );
-        windshield.position.set(0, 2.54, frontZ - 0.15);
-        car.add(windshield);
+        frontGlass.position.set(0, 2.52, -0.17);
+        cabGroup.add(frontGlass);
 
-        const destBoard = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.34), destMat);
+        // Center divider mullion & exterior windshield wipers
+        const mullion = new THREE.Mesh(
+          new THREE.BoxGeometry(0.06, 1.14, 0.12),
+          bogieMat
+        );
+        mullion.position.set(0.18, 2.52, -0.18);
+        cabGroup.add(mullion);
+
+        for (const wx of [-0.45, 0.52]) {
+          const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.58, 0.03), bogieMat);
+          wiper.position.set(wx, 2.25, -0.23);
+          wiper.rotation.z = -0.35;
+          cabGroup.add(wiper);
+        }
+
+        // Glowing LED destination board
+        const destBoard = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.34), destMat);
         destBoard.rotation.y = Math.PI;
-        destBoard.position.set(0, 3.24, frontZ - 0.19);
-        car.add(destBoard);
+        destBoard.position.set(0, 3.28, -0.19);
+        cabGroup.add(destBoard);
 
+        // Upper twin LED headlights / taillights
         for (const side of [-1, 1]) {
-          const hl = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.18, 0.1), headlightMat);
-          hl.position.set(side * 0.96, 3.24, frontZ - 0.18);
-          car.add(hl);
-          headlightMeshes.push(hl);
+          const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.1), lampMat);
+          hl.position.set(side * 0.96, 3.28, -0.18);
+          cabGroup.add(hl);
+          if (!isRearTail) headlightMeshes.push(hl);
         }
       } else {
-        // Tokyo Metro 1000 Ginza Line rounded warm-orange front
+        // Tokyo Metro 1000 Ginza Line rounded warm-orange front with panoramic window & classic round lamps
         const facePlate = new THREE.Mesh(
-          new THREE.BoxGeometry(W * 0.94, H - 0.82, 0.18),
+          new THREE.BoxGeometry(W * 0.98, H - 0.8, 0.16),
           bodyMat
         );
-        facePlate.position.set(0, 0.82 + (H - 0.72) / 2, frontZ - 0.05);
-        car.add(facePlate);
+        facePlate.position.set(0, 0.82 + (H - 0.72) / 2, -0.05);
+        cabGroup.add(facePlate);
 
-        const windshield = new THREE.Mesh(
+        const winFrame = new THREE.Mesh(
+          new THREE.BoxGeometry(W * 0.84, 1.12, 0.08),
+          wheelSteelMat
+        );
+        winFrame.position.set(0, 2.44, -0.14);
+        cabGroup.add(winFrame);
+
+        const frontGlass = new THREE.Mesh(
           new THREE.BoxGeometry(W * 0.78, 1.02, 0.1),
           darkGlassMat
         );
-        windshield.position.set(0, 2.44, frontZ - 0.16);
-        car.add(windshield);
+        frontGlass.position.set(0, 2.44, -0.16);
+        cabGroup.add(frontGlass);
 
         const destBoard = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.32), destMat);
         destBoard.rotation.y = Math.PI;
-        destBoard.position.set(0, 3.12, frontZ - 0.17);
-        car.add(destBoard);
+        destBoard.position.set(0, 3.12, -0.18);
+        cabGroup.add(destBoard);
 
         for (const side of [-1, 1]) {
           const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.12, 18), wheelSteelMat);
           bezel.rotation.x = Math.PI / 2;
-          bezel.position.set(side * 0.78, 1.38, frontZ - 0.15);
-          car.add(bezel);
+          bezel.position.set(side * 0.78, 1.38, -0.15);
+          cabGroup.add(bezel);
 
-          const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.14, 18), headlightMat);
+          const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.14, 18), lampMat);
           hl.rotation.x = Math.PI / 2;
-          hl.position.set(side * 0.78, 1.38, frontZ - 0.16);
-          car.add(hl);
-          headlightMeshes.push(hl);
+          hl.position.set(side * 0.78, 1.38, -0.17);
+          cabGroup.add(hl);
+          if (!isRearTail) headlightMeshes.push(hl);
         }
+      }
+
+      return cabGroup;
+    };
+
+    // Lead car front face / aerodynamic nose
+    if (isLead) {
+      const frontCapZ = mainBody.position.z - mainLen * 0.5 - 0.06;
+      if (spec.noseStyle === 'shinkansen') {
+        const leadNose = buildN700SNose(false);
+        leadNose.position.z = mainBody.position.z - mainLen * 0.5 + 0.04;
+        car.add(leadNose);
+      } else {
+        const frontCab = buildCabEndFace(false);
+        frontCab.position.z = frontCapZ;
+        car.add(frontCab);
       }
     }
 
-    // Tail car aerodynamic rear nose (Shinkansen) or HDR Tail lights
+    // Tail car aerodynamic rear nose (Shinkansen) or rear cab with front/rear window & taillights
     if (isTail) {
+      const backCapZ = mainBody.position.z + mainLen * 0.5 + 0.06;
       if (spec.noseStyle === 'shinkansen') {
         const tailNose = buildN700SNose(true);
         tailNose.rotation.y = Math.PI;
         tailNose.position.z = mainBody.position.z + mainLen * 0.5 - 0.04;
         car.add(tailNose);
       } else {
-        const backZ = L / 2 - 0.25;
-        for (const side of [-1, 1]) {
-          const tl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.12), taillightMat);
-          tl.position.set(side * 0.82, 1.52, backZ + 0.08);
-          car.add(tl);
-        }
+        const rearCab = buildCabEndFace(true);
+        rearCab.rotation.y = Math.PI;
+        rearCab.position.z = backCapZ;
+        car.add(rearCab);
       }
     }
 

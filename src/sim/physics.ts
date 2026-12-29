@@ -1,5 +1,6 @@
 import { getSpeedLimitAt } from '../data/routes';
 import type {
+  DriveMode,
   NotchValue,
   RouteDef,
   StationDef,
@@ -19,26 +20,34 @@ export class TrainPhysics {
   public distanceM = 0;
   public speedMs = 0;
   public notch: NotchValue = 0;
-  public nextStationIndex = 1; // index 0 is starting station
+  public nextStationIndex = 1;
   public stationPhase: StationPhase = 'driving';
   public dwellRemainingS = 0;
   public totalScore = 0;
   public totalStars = 0;
   public completedStations = 0;
   public lastStopEval: StopEvaluation | null = null;
+  public driveMode: DriveMode;
 
   private hasshaPlayedForStation = false;
   private train: TrainSpec;
   private route: RouteDef;
   private callbacks: PhysicsCallbacks;
 
-  constructor(train: TrainSpec, route: RouteDef, callbacks: PhysicsCallbacks = {}) {
+  constructor(
+    train: TrainSpec,
+    route: RouteDef,
+    callbacks: PhysicsCallbacks = {},
+    startStationIndex = 0,
+    driveMode: DriveMode = 'station'
+  ) {
     this.train = train;
     this.route = route;
     this.callbacks = callbacks;
-    // Start at the first station (distance 0)
-    this.distanceM = route.stations[0]?.distanceM ?? 0;
-    this.nextStationIndex = route.stations.length > 1 ? 1 : 0;
+    this.driveMode = driveMode;
+    const clampedStart = Math.max(0, Math.min(route.stations.length - 1, startStationIndex));
+    this.distanceM = route.stations[clampedStart]?.distanceM ?? 0;
+    this.nextStationIndex = Math.min(route.stations.length - 1, clampedStart + 1);
   }
 
   public get speedKmh(): number {
@@ -179,31 +188,37 @@ export class TrainPhysics {
     // Check station stop / overshoot
     const targetStation = this.nextStation;
     if (targetStation) {
-      const signedError = this.distanceM - targetStation.distanceM; // >0 = overshoot
+      const signedError = this.distanceM - targetStation.distanceM;
       const absError = Math.abs(signedError);
 
-      // Stopped within 25m of stop line -> evaluate stop!
-      if (this.speedMs < 0.08 && absError <= 25) {
-        this.evaluateStationStop(targetStation, signedError);
-      } else if (signedError > 30) {
-        // Overshot station completely
-        const evalResult: StopEvaluation = {
-          stationId: targetStation.id,
-          stationName: targetStation.name,
-          stationJp: targetStation.japaneseName,
-          errorMeters: signedError,
-          absErrorMeters: absError,
-          stars: 0,
-          points: 0,
-          label: 'Bahnhof überfahren',
-          timestamp: Date.now(),
-        };
-        this.lastStopEval = evalResult;
-        this.completedStations += 1;
-        this.nextStationIndex += 1;
-        if (this.nextStationIndex >= this.route.stations.length) {
-          this.stationPhase = 'finished';
-          this.callbacks.onRouteFinished?.();
+      if (this.driveMode === 'free') {
+        // Free drive: advance station tracker cleanly without forcing stops or penalties
+        if (signedError > 30 && this.nextStationIndex < this.route.stations.length - 1) {
+          this.nextStationIndex += 1;
+        }
+      } else {
+        // Station timetable mode: evaluate precision stop & trigger passenger boarding/Hassha melody
+        if (this.speedMs < 0.08 && absError <= 25) {
+          this.evaluateStationStop(targetStation, signedError);
+        } else if (signedError > 30) {
+          const evalResult: StopEvaluation = {
+            stationId: targetStation.id,
+            stationName: targetStation.name,
+            stationJp: targetStation.japaneseName,
+            errorMeters: signedError,
+            absErrorMeters: absError,
+            stars: 0,
+            points: 0,
+            label: 'Bahnhof überfahren',
+            timestamp: Date.now(),
+          };
+          this.lastStopEval = evalResult;
+          this.completedStations += 1;
+          this.nextStationIndex += 1;
+          if (this.nextStationIndex >= this.route.stations.length) {
+            this.stationPhase = 'finished';
+            this.callbacks.onRouteFinished?.();
+          }
         }
       }
     }

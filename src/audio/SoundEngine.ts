@@ -136,8 +136,14 @@ export class SoundEngine {
     const speedKmh = speedMs * 3.6;
 
     // VVVF inverter frequency climbs with speed & sings under power/regen braking
-    const baseFreq = this.trainId === 'shinkansen' ? 110 : this.trainId === 'metro' ? 88 : 96;
-    const targetF1 = baseFreq + speedKmh * (this.trainId === 'shinkansen' ? 1.85 : 3.4);
+    const isShinkansen =
+      this.trainId === 'shinkansen' ||
+      this.trainId === 'e5_hayabusa' ||
+      this.trainId === 'e7_kagayaki' ||
+      this.trainId === 'kyushu800' ||
+      this.trainId === 'h5_hokkaido';
+    const baseFreq = isShinkansen ? 110 : this.trainId === 'metro' ? 88 : 96;
+    const targetF1 = baseFreq + speedKmh * (isShinkansen ? 1.85 : 3.4);
     const targetF2 = targetF1 * (notch > 0 ? 1.5 : 1.25);
 
     this.motorOsc1.frequency.setTargetAtTime(Math.min(720, targetF1), now, 0.06);
@@ -165,10 +171,10 @@ export class SoundEngine {
       this.brakeFilter.frequency.setTargetAtTime(2600 + speedKmh * 18, now, 0.08);
     }
 
-    // Rhythmic rail joint clacks (Gleisstöße every ~25m, softer/longer interval on welded Shinkansen rails)
+    // Rhythmic rail joint clacks
     if (speedMs > 1.2) {
       this.clackAccumulatorM += speedMs * dt;
-      const railLength = this.trainId === 'shinkansen' ? 42 : 22;
+      const railLength = isShinkansen ? 42 : 22;
       if (this.clackAccumulatorM >= railLength) {
         this.clackAccumulatorM -= railLength;
         this.triggerRailClack(speedMs);
@@ -180,7 +186,6 @@ export class SoundEngine {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
     const vol = Math.min(0.22, 0.05 + speedMs * 0.004);
-    // Double bogie "da-dum" spaced by wheelset interval
     const secondDelay = Math.max(0.05, Math.min(0.22, 2.2 / Math.max(2, speedMs)));
 
     for (const offset of [0, secondDelay]) {
@@ -205,13 +210,17 @@ export class SoundEngine {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
 
-    // Authentic Japanese dual-tone train horn frequencies
-    const freqs =
-      this.trainId === 'shinkansen'
-        ? [330, 415.3] // deep E4 + G#4
-        : this.trainId === 'yamanote'
-          ? [392, 493.88] // G4 + B4
-          : [349.23, 440]; // F4 + A4
+    const isShinkansen =
+      this.trainId === 'shinkansen' ||
+      this.trainId === 'e5_hayabusa' ||
+      this.trainId === 'e7_kagayaki' ||
+      this.trainId === 'kyushu800' ||
+      this.trainId === 'h5_hokkaido';
+    const freqs = isShinkansen
+      ? [330, 415.3]
+      : this.trainId === 'metro'
+        ? [349.23, 440]
+        : [392, 493.88];
 
     for (const f of freqs) {
       const osc = this.ctx.createOscillator();
@@ -241,7 +250,6 @@ export class SoundEngine {
     this.init();
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
-    // Classic Japanese "Pin-Pon" door open chime (G5 -> E5)
     const notes = [
       { f: 783.99, t: 0, d: 0.22 },
       { f: 659.25, t: 0.24, d: 0.36 },
@@ -256,14 +264,19 @@ export class SoundEngine {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
 
-    // Route-specific authentic Japanese Hassha Melody (departure jingles)
     const melodies: Record<RouteId, number[]> = {
-      yamanote: [523.25, 659.25, 783.99, 1046.5, 783.99, 880, 1046.5], // bright JR Yamanote arpeggio
-      ginza: [587.33, 739.99, 880, 1174.66, 880, 739.99, 587.33],      // warm Tokyo Metro chime
-      tokaido: [659.25, 783.99, 987.77, 1318.5, 987.77, 1174.66],      // stately Shinkansen chime
+      yamanote: [523.25, 659.25, 783.99, 1046.5, 783.99, 880, 1046.5],
+      chuo: [587.33, 659.25, 880, 987.77, 880, 1174.66],
+      osaka_loop: [523.25, 587.33, 659.25, 783.99, 880, 783.99, 659.25],
+      ginza: [587.33, 739.99, 880, 1174.66, 880, 739.99, 587.33],
+      tokaido: [659.25, 783.99, 987.77, 1318.5, 987.77, 1174.66],
+      tohoku: [523.25, 783.99, 987.77, 1046.5, 987.77, 1318.5],
+      hokuriku: [587.33, 880, 1046.5, 1174.66, 880, 1046.5],
+      kyushu: [659.25, 880, 987.77, 1318.5, 1174.66, 987.77],
+      hokkaido: [523.25, 659.25, 880, 1174.66, 987.77, 1046.5],
     };
 
-    const seq = melodies[this.routeId];
+    const seq = melodies[this.routeId] ?? melodies.tokaido;
     seq.forEach((freq, idx) => {
       this.playBellNote(freq, now + idx * 0.21, 0.34, 0.13);
     });
