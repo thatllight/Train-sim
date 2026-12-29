@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import type { RouteDef, TimeOfDay } from '../types/sim';
+import { createRockPbr, type PbrTextureSet } from './ProceduralTextures';
 
 export interface EnvironmentRig {
+  sunDirection: THREE.Vector3;
+  fogColor: THREE.Color;
+  sunTintColor: THREE.Color;
   update: (playerPos: THREE.Vector3, routeProgress: number) => void;
   dispose: () => void;
 }
@@ -14,16 +18,16 @@ function createSkyTexture(timeOfDay: TimeOfDay): THREE.CanvasTexture {
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
 
   if (timeOfDay === 'day') {
-    grad.addColorStop(0.0, '#1D5DA6');
-    grad.addColorStop(0.45, '#59A1DE');
-    grad.addColorStop(0.76, '#B8DDF5');
-    grad.addColorStop(1.0, '#E3EFF7');
+    grad.addColorStop(0.0, '#1B5599');
+    grad.addColorStop(0.44, '#569AD6');
+    grad.addColorStop(0.75, '#BDDDF2');
+    grad.addColorStop(1.0, '#F6E8D2'); // warm low-sun horizon haze
   } else if (timeOfDay === 'sunset') {
-    grad.addColorStop(0.0, '#182346');
-    grad.addColorStop(0.32, '#5F3A67');
-    grad.addColorStop(0.58, '#C85B48');
+    grad.addColorStop(0.0, '#141D3B');
+    grad.addColorStop(0.32, '#59345E');
+    grad.addColorStop(0.58, '#C85B45');
     grad.addColorStop(0.8, '#F4A359');
-    grad.addColorStop(1.0, '#FAD59B');
+    grad.addColorStop(1.0, '#FCE0AC');
   } else {
     grad.addColorStop(0.0, '#040711');
     grad.addColorStop(0.5, '#0A1226');
@@ -38,29 +42,28 @@ function createSkyTexture(timeOfDay: TimeOfDay): THREE.CanvasTexture {
   return tex;
 }
 
-function buildMtFujiMesh(timeOfDay: TimeOfDay): THREE.Group {
+function buildMtFujiMesh(timeOfDay: TimeOfDay, rockPbr: PbrTextureSet): THREE.Group {
   const fujiGroup = new THREE.Group();
 
-  // Base volcanic cone with smooth iconic Fuji profile
-  const geo = new THREE.ConeGeometry(780, 440, 48, 12, false);
+  const geo = new THREE.ConeGeometry(780, 440, 56, 14, false);
   const pos = geo.attributes.position;
   const colors = new Float32Array(pos.count * 3);
 
   const baseColor =
     timeOfDay === 'day'
-      ? new THREE.Color('#3F5475')
+      ? new THREE.Color('#425777')
       : timeOfDay === 'sunset'
-        ? new THREE.Color('#473554')
+        ? new THREE.Color('#4B3654')
         : new THREE.Color('#141E30');
   const midColor =
     timeOfDay === 'day'
-      ? new THREE.Color('#5A7094')
+      ? new THREE.Color('#5F7599')
       : timeOfDay === 'sunset'
-        ? new THREE.Color('#7C4E62')
+        ? new THREE.Color('#825164')
         : new THREE.Color('#1E2A42');
   const snowColor =
     timeOfDay === 'day'
-      ? new THREE.Color('#F7FAFF')
+      ? new THREE.Color('#FFF8EE')
       : timeOfDay === 'sunset'
         ? new THREE.Color('#FFD2B2')
         : new THREE.Color('#90A9C9');
@@ -72,21 +75,18 @@ function buildMtFujiMesh(timeOfDay: TimeOfDay): THREE.Group {
     const y = pos.getY(i);
     const z = pos.getZ(i);
 
-    // Flatten the summit slightly to create Mt. Fuji's signature crater silhouette
     let ny = y;
     if (ny > 196) {
       ny = 196 + (ny - 196) * 0.14;
     }
 
-    // Gentle radial ridging & natural concave volcanic slope
-    const normH = (ny + 220) / 440; // 0 at base, ~0.95 at summit
+    const normH = (ny + 220) / 440;
     const flare = 1 + Math.pow(1 - normH, 2.2) * 0.32;
     const angle = Math.atan2(z, x);
     const ridge = 1 + Math.sin(angle * 9) * 0.025 + Math.cos(angle * 15) * 0.015;
 
     pos.setXYZ(i, x * flare * ridge, ny, z * flare * ridge);
 
-    // Irregular snowline
     const snowLine = 0.62 + Math.sin(angle * 7) * 0.055 + Math.cos(angle * 13) * 0.03;
     if (normH >= snowLine) {
       const blend = Math.min(1, (normH - snowLine) / 0.09);
@@ -103,21 +103,26 @@ function buildMtFujiMesh(timeOfDay: TimeOfDay): THREE.Group {
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
 
+  // 1 & 2. Procedural volcanic rock noise + normal map on Mt. Fuji slopes
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.92,
-    metalness: 0.02,
-    fog: false, // Keep Mt. Fuji crisp & majestic through horizon haze
+    map: rockPbr.map,
+    normalMap: rockPbr.normalMap,
+    normalScale: new THREE.Vector2(1.4, 1.4),
+    roughnessMap: rockPbr.roughnessMap,
+    roughness: 0.9,
+    metalness: 0.03,
+    fog: false,
   });
 
   const cone = new THREE.Mesh(geo, mat);
   cone.position.y = 185;
   fujiGroup.add(cone);
 
-  // Subtle distant mountain range foothills flanking Fuji
   const ridgeGeo = new THREE.ConeGeometry(420, 145, 24);
   const ridgeMat = new THREE.MeshStandardMaterial({
     color: timeOfDay === 'day' ? '#4F6C82' : timeOfDay === 'sunset' ? '#4D3B56' : '#111A2B',
+    normalMap: rockPbr.normalMap,
     roughness: 0.95,
     fog: false,
   });
@@ -139,18 +144,32 @@ export function createEnvironment(
 ): EnvironmentRig {
   const disposables: Array<{ dispose: () => void }> = [];
 
-  if (route.environment === 'subway') {
-    scene.background = new THREE.Color('#090C11');
-    scene.fog = new THREE.FogExp2('#090C11', 0.0085);
+  // 5. One warm directional sun at exactly 14 degrees above the horizon for long, soft shadows
+  const elevRad = THREE.MathUtils.degToRad(14);
+  const azimRad = THREE.MathUtils.degToRad(timeOfDay === 'night' ? -35 : 28);
+  const sunDirection = new THREE.Vector3(
+    Math.cos(elevRad) * Math.sin(azimRad),
+    Math.sin(elevRad),
+    -Math.cos(elevRad) * Math.cos(azimRad)
+  ).normalize();
 
-    const ambient = new THREE.AmbientLight('#8DA4C4', 0.75);
+  if (route.environment === 'subway') {
+    const fogColor = new THREE.Color('#090C11');
+    const sunTintColor = new THREE.Color('#1B2638');
+    scene.background = fogColor;
+    scene.fog = new THREE.FogExp2('#090C11', 0.0075);
+
+    const ambient = new THREE.AmbientLight('#8DA4C4', 0.72);
     scene.add(ambient);
 
-    const dir = new THREE.DirectionalLight('#DCE8FF', 0.7);
-    dir.position.set(5, 20, 10);
+    const dir = new THREE.DirectionalLight('#DCE8FF', 0.75);
+    dir.position.set(8, 18, 10);
     scene.add(dir);
 
     return {
+      sunDirection,
+      fogColor,
+      sunTintColor,
       update: () => {},
       dispose: () => {},
     };
@@ -160,7 +179,7 @@ export function createEnvironment(
   const skyTex = createSkyTexture(timeOfDay);
   disposables.push(skyTex);
 
-  const skyGeo = new THREE.SphereGeometry(2600, 24, 16);
+  const skyGeo = new THREE.SphereGeometry(2600, 28, 18);
   const skyMat = new THREE.MeshBasicMaterial({
     map: skyTex,
     side: THREE.BackSide,
@@ -172,37 +191,60 @@ export function createEnvironment(
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
   scene.add(skyDome);
 
-  // Atmospheric Fog matching horizon
-  const fogColor =
-    timeOfDay === 'day' ? '#C7DFEF' : timeOfDay === 'sunset' ? '#E49B6B' : '#0D1729';
-  scene.background = new THREE.Color(fogColor);
-  scene.fog = new THREE.FogExp2(fogColor, timeOfDay === 'night' ? 0.00145 : 0.00105);
+  const fogColor = new THREE.Color(
+    timeOfDay === 'day' ? '#D6E2EB' : timeOfDay === 'sunset' ? '#E49B6B' : '#0D1729'
+  );
+  const sunTintColor = new THREE.Color(
+    timeOfDay === 'day' ? '#FFD59E' : timeOfDay === 'sunset' ? '#FF944D' : '#3B5E99'
+  );
+  scene.background = fogColor;
+  // Base mild distance fog; detailed height-based volumetric fog + light rays run in post-processing!
+  scene.fog = new THREE.FogExp2(fogColor.getHex(), timeOfDay === 'night' ? 0.0007 : 0.00045);
 
-  // Lighting tailored to Time of Day
+  // Hemisphere fill light
   const hemiSky =
     timeOfDay === 'day' ? '#B9DCFF' : timeOfDay === 'sunset' ? '#FFAE70' : '#243B64';
   const hemiGround =
     timeOfDay === 'day' ? '#4C5A4C' : timeOfDay === 'sunset' ? '#3B2838' : '#0C111C';
-  const hemiIntensity = timeOfDay === 'day' ? 0.9 : timeOfDay === 'sunset' ? 0.75 : 0.42;
+  const hemiIntensity = timeOfDay === 'day' ? 0.8 : timeOfDay === 'sunset' ? 0.68 : 0.42;
 
   const hemiLight = new THREE.HemisphereLight(hemiSky, hemiGround, hemiIntensity);
   scene.add(hemiLight);
 
+  // 5. Warm directional sun at 14 degrees above the horizon with long soft shadows
   const sunColor =
-    timeOfDay === 'day' ? '#FFF8EB' : timeOfDay === 'sunset' ? '#FF9A52' : '#7BA4E8';
-  const sunIntensity = timeOfDay === 'day' ? 1.45 : timeOfDay === 'sunset' ? 1.3 : 0.45;
+    timeOfDay === 'day' ? '#FFE4B8' : timeOfDay === 'sunset' ? '#FF964A' : '#7BA4E8';
+  const sunIntensity = timeOfDay === 'day' ? 2.15 : timeOfDay === 'sunset' ? 1.95 : 0.55;
   const sunLight = new THREE.DirectionalLight(sunColor, sunIntensity);
-  sunLight.position.set(
-    timeOfDay === 'sunset' ? 280 : 180,
-    timeOfDay === 'sunset' ? 90 : 260,
-    -140
-  );
-  scene.add(sunLight);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.width = 2048;
+  sunLight.shadow.mapSize.height = 2048;
+  sunLight.shadow.camera.near = 10;
+  sunLight.shadow.camera.far = 360;
+  const frustum = 95;
+  sunLight.shadow.camera.left = -frustum;
+  sunLight.shadow.camera.right = frustum;
+  sunLight.shadow.camera.top = frustum;
+  sunLight.shadow.camera.bottom = -frustum;
+  sunLight.shadow.bias = -0.0005;
+  sunLight.shadow.normalBias = 0.04;
+  sunLight.shadow.radius = 3.5; // Soft shadow penumbra
 
-  // Glowing Sun or Moon disc in sky
-  const orbGeo = new THREE.CircleGeometry(timeOfDay === 'night' ? 42 : 76, 28);
+  const sunTarget = new THREE.Object3D();
+  scene.add(sunLight);
+  scene.add(sunTarget);
+  sunLight.target = sunTarget;
+
+  // 11. HDR Sun / Moon disc (> 1.0 so it blooms softly & ACES rolls it off cleanly)
+  const orbGeo = new THREE.CircleGeometry(timeOfDay === 'night' ? 44 : 84, 32);
   const orbMat = new THREE.MeshBasicMaterial({
-    color: timeOfDay === 'day' ? '#FFFDF2' : timeOfDay === 'sunset' ? '#FFC478' : '#E3EEFF',
+    color:
+      timeOfDay === 'day'
+        ? new THREE.Color(2.6, 2.25, 1.65)
+        : timeOfDay === 'sunset'
+          ? new THREE.Color(3.0, 1.65, 0.78)
+          : new THREE.Color(1.4, 1.65, 2.1),
+    toneMapped: false,
     fog: false,
     depthWrite: false,
   });
@@ -210,28 +252,32 @@ export function createEnvironment(
   const celestialOrb = new THREE.Mesh(orbGeo, orbMat);
   scene.add(celestialOrb);
 
-  // Mount Fuji with dynamic parallax (prominent on Tokaido Shinkansen)
+  // Mount Fuji with procedural rock normal map + dynamic parallax
+  const rockPbr = createRockPbr(5, 5);
+  disposables.push(rockPbr);
+
   let fujiGroup: THREE.Group | null = null;
   if (route.hasMtFuji) {
-    fujiGroup = buildMtFujiMesh(timeOfDay);
+    fujiGroup = buildMtFujiMesh(timeOfDay, rockPbr);
     scene.add(fujiGroup);
   }
 
   const update = (playerPos: THREE.Vector3, routeProgress: number) => {
     skyDome.position.copy(playerPos);
 
-    if (timeOfDay === 'sunset') {
-      celestialOrb.position.set(playerPos.x + 880, 290, playerPos.z - 1650);
-    } else if (timeOfDay === 'day') {
-      celestialOrb.position.set(playerPos.x + 700, 920, playerPos.z - 1500);
-    } else {
-      celestialOrb.position.set(playerPos.x - 520, 620, playerPos.z - 1600);
-    }
+    // Keep shadow frustum centered around the player train for crisp long 14° shadows
+    sunTarget.position.set(playerPos.x, 4, playerPos.z - 25);
+    sunLight.position
+      .copy(sunTarget.position)
+      .addScaledVector(sunDirection, 170);
+
+    // Position the HDR sun disc exactly along sunDirection
+    celestialOrb.position
+      .copy(playerPos)
+      .addScaledVector(sunDirection, 1850);
     celestialOrb.lookAt(playerPos);
 
     if (fujiGroup) {
-      // Dynamic parallax: Mt. Fuji slowly shifts across the right-forward horizon
-      // and grows subtly larger as the player travels toward Shin-Fuji
       const lateralX = 480 - routeProgress * 340;
       const forwardZ = -1950 + routeProgress * 240;
       const scale = 0.82 + routeProgress * 0.22;
@@ -244,5 +290,5 @@ export function createEnvironment(
     for (const d of disposables) d.dispose();
   };
 
-  return { update, dispose };
+  return { sunDirection, fogColor, sunTintColor, update, dispose };
 }

@@ -1,12 +1,18 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { getTrackPoint, isRiverBridgeAt } from '../sim/trackMath';
 import type { RouteDef, StationDef, TimeOfDay } from '../types/sim';
+import {
+  createAsphaltPbr,
+  createSubwayTilePbr,
+  createTerrainNoisePbr,
+  type PbrTextureSet,
+} from './ProceduralTextures';
 
-const CHUNK_LENGTH = 100; // meters per streamed chunk
+const CHUNK_LENGTH = 100;
 const CHUNKS_BEHIND = 2;
-const CHUNKS_AHEAD = 11; // 1.1 km forward visibility
+const CHUNKS_AHEAD = 11;
 
-/** Deterministic PRNG per chunk so scenery is stable & zero-jitter */
 function mulberry32(seed: number): () => number {
   let a = seed | 0;
   return () => {
@@ -53,11 +59,9 @@ function createStationSignTexture(station: StationDef, lineColor: string): THREE
   ctx.fillStyle = '#F7F8FA';
   ctx.fillRect(0, 0, 512, 160);
 
-  // Authentic JR / Tokyo Metro colored header band
   ctx.fillStyle = lineColor;
   ctx.fillRect(0, 108, 512, 22);
 
-  // Station code badge
   ctx.fillStyle = lineColor;
   ctx.fillRect(22, 22, 74, 72);
   ctx.fillStyle = '#FFFFFF';
@@ -66,13 +70,11 @@ function createStationSignTexture(station: StationDef, lineColor: string): THREE
   ctx.textBaseline = 'middle';
   ctx.fillText(station.code, 59, 59);
 
-  // Japanese name
   ctx.fillStyle = '#14181F';
   ctx.font = 'bold 52px "Noto Sans JP", sans-serif';
   ctx.textAlign = 'left';
   ctx.fillText(station.japaneseName, 116, 54);
 
-  // English / Romanized name
   ctx.fillStyle = '#3A424E';
   ctx.font = '600 26px "Inter", sans-serif';
   ctx.fillText(station.name.toUpperCase(), 118, 92);
@@ -109,6 +111,9 @@ export class WorldStreamer {
   private chunks = new Map<number, THREE.Group>();
   private currentCenterChunk = -999;
 
+  // 8. Planar Reflection mirror plane tracking the wet road/viaduct puddle surface
+  private planarReflector: Reflector | null = null;
+
   // Shared geometries & materials for high-FPS InstancedMesh rendering
   private sleeperGeo = new THREE.BoxGeometry(2.45, 0.14, 0.24);
   private railSegGeo = new THREE.BoxGeometry(0.11, 0.16, 5.15);
@@ -121,10 +126,18 @@ export class WorldStreamer {
   private tilePanelGeo = new THREE.BoxGeometry(0.25, 4.2, 9.6);
   private tunnelLightGeo = new THREE.BoxGeometry(0.45, 0.12, 3.2);
 
+  // 1, 2, 3. Procedural Noise + Normal + Roughness PBR sets
+  private asphaltPbr: PbrTextureSet;
+  private concretePbr: PbrTextureSet;
+  private grassPbr: PbrTextureSet;
+  private ricePbr: PbrTextureSet;
+  private tilePbr: PbrTextureSet;
+
   private sleeperMat: THREE.MeshStandardMaterial;
   private railMat: THREE.MeshStandardMaterial;
   private concreteMat: THREE.MeshStandardMaterial;
   private ballastMat: THREE.MeshStandardMaterial;
+  private urbanRoadMat: THREE.MeshStandardMaterial;
   private mastMat: THREE.MeshStandardMaterial;
   private buildingMat: THREE.MeshStandardMaterial;
   private sakuraMat: THREE.MeshStandardMaterial;
@@ -148,33 +161,78 @@ export class WorldStreamer {
     this.windowTex = createWindowTexture(timeOfDay);
     this.stopLineTex = createStopLineTexture();
 
+    // 1, 2, 3: Generate non-tiling noise, normal maps, and dry/wet/puddle roughness masks
+    const wetness = timeOfDay === 'night' ? 0.65 : timeOfDay === 'sunset' ? 0.5 : 0.35;
+    this.asphaltPbr = createAsphaltPbr(
+      timeOfDay === 'night' ? '#252B36' : '#4A5059',
+      wetness,
+      4,
+      4
+    );
+    this.concretePbr = createAsphaltPbr(
+      route.environment === 'subway' ? '#3B424D' : '#8C929A',
+      wetness * 0.8,
+      2,
+      2
+    );
+    this.grassPbr = createTerrainNoisePbr(
+      timeOfDay === 'night' ? '#17281C' : timeOfDay === 'sunset' ? '#4C6236' : '#46763E',
+      timeOfDay === 'night' ? '#213626' : timeOfDay === 'sunset' ? '#63733D' : '#5E8E49',
+      8,
+      3
+    );
+    this.ricePbr = createTerrainNoisePbr(
+      timeOfDay === 'night' ? '#1B2D1E' : timeOfDay === 'sunset' ? '#687C39' : '#6EA344',
+      timeOfDay === 'night' ? '#253C27' : timeOfDay === 'sunset' ? '#819344' : '#88BC52',
+      4,
+      4
+    );
+    this.tilePbr = createSubwayTilePbr();
+
     this.sleeperMat = new THREE.MeshStandardMaterial({
       color: route.environment === 'shinkansen' ? '#A4ACB5' : '#4E443B',
-      roughness: 0.9,
-    });
-    this.railMat = new THREE.MeshStandardMaterial({
-      color: '#B8C2CC',
-      metalness: 0.85,
-      roughness: 0.25,
-    });
-    this.concreteMat = new THREE.MeshStandardMaterial({
-      color: route.environment === 'subway' ? '#363D47' : '#8A9098',
+      normalMap: this.concretePbr.normalMap,
       roughness: 0.88,
     });
+    this.railMat = new THREE.MeshStandardMaterial({
+      color: '#C2CCD6',
+      metalness: 0.9,
+      roughness: 0.18,
+    });
+    this.concreteMat = new THREE.MeshStandardMaterial({
+      map: this.concretePbr.map,
+      normalMap: this.concretePbr.normalMap,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      roughnessMap: this.concretePbr.roughnessMap,
+      roughness: 1.0, // Driven directly by roughnessMap (0.85 dry -> 0.2 wet -> 0.03 puddle)
+    });
     this.ballastMat = new THREE.MeshStandardMaterial({
-      color: route.environment === 'subway' ? '#252A30' : '#585550',
-      roughness: 0.95,
+      map: this.asphaltPbr.map,
+      normalMap: this.asphaltPbr.normalMap,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughnessMap: this.asphaltPbr.roughnessMap,
+      roughness: 1.0,
+    });
+    this.urbanRoadMat = new THREE.MeshStandardMaterial({
+      map: this.asphaltPbr.map,
+      normalMap: this.asphaltPbr.normalMap,
+      normalScale: new THREE.Vector2(1.3, 1.3),
+      roughnessMap: this.asphaltPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.08,
     });
     this.mastMat = new THREE.MeshStandardMaterial({
       color: '#6C7580',
-      metalness: 0.5,
-      roughness: 0.5,
+      metalness: 0.55,
+      roughness: 0.45,
     });
     this.buildingMat = new THREE.MeshStandardMaterial({
       map: this.windowTex,
+      normalMap: this.concretePbr.normalMap,
+      normalScale: new THREE.Vector2(0.45, 0.45),
       emissive: timeOfDay === 'night' ? '#FFE4A8' : timeOfDay === 'sunset' ? '#FFCC8A' : '#000000',
       emissiveMap: this.windowTex,
-      emissiveIntensity: timeOfDay === 'night' ? 0.72 : timeOfDay === 'sunset' ? 0.25 : 0,
+      emissiveIntensity: timeOfDay === 'night' ? 1.45 : timeOfDay === 'sunset' ? 0.35 : 0,
       roughness: 0.72,
     });
     this.sakuraMat = new THREE.MeshStandardMaterial({
@@ -187,42 +245,94 @@ export class WorldStreamer {
     });
     this.trunkMat = new THREE.MeshStandardMaterial({ color: '#4E392C', roughness: 0.95 });
     this.tunnelWallMat = new THREE.MeshStandardMaterial({
-      color: '#576270',
-      roughness: 0.55,
+      map: this.tilePbr.map,
+      normalMap: this.tilePbr.normalMap,
+      normalScale: new THREE.Vector2(1.25, 1.25),
+      roughnessMap: this.tilePbr.roughnessMap,
+      roughness: 1.0,
       metalness: 0.12,
     });
-    this.tunnelLightMat = new THREE.MeshBasicMaterial({ color: '#F2F7FF' });
 
+    // 11. HDR Emissive tunnel lights & Tokyo neon signs (> 1.0 so they bloom cleanly!)
+    this.tunnelLightMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(1.85, 1.95, 2.2),
+      toneMapped: false,
+    });
     this.neonMats = [
-      new THREE.MeshBasicMaterial({ color: '#FF3B5C' }),
-      new THREE.MeshBasicMaterial({ color: '#00E5FF' }),
-      new THREE.MeshBasicMaterial({ color: '#FFB800' }),
-      new THREE.MeshBasicMaterial({ color: '#65E848' }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 0.45, 0.75), toneMapped: false }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 2.2, 2.8), toneMapped: false }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.75, 0.2), toneMapped: false }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.65, 2.4, 0.55), toneMapped: false }),
     ];
 
     this.grassMat = new THREE.MeshStandardMaterial({
-      color: timeOfDay === 'night' ? '#16241B' : timeOfDay === 'sunset' ? '#4F6338' : '#4C7A42',
-      roughness: 0.95,
+      map: this.grassPbr.map,
+      normalMap: this.grassPbr.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: this.grassPbr.roughnessMap,
+      roughness: 1.0,
     });
     this.riceFieldMat = new THREE.MeshStandardMaterial({
-      color: timeOfDay === 'night' ? '#1D2D1E' : timeOfDay === 'sunset' ? '#6D7F3C' : '#73A648',
-      roughness: 0.82,
+      map: this.ricePbr.map,
+      normalMap: this.ricePbr.normalMap,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughness: 0.35, // Glossy water-filled rice paddies catch sun glint!
+      metalness: 0.12,
     });
     this.waterMat = new THREE.MeshStandardMaterial({
       color: timeOfDay === 'night' ? '#0C1F38' : timeOfDay === 'sunset' ? '#A46F5A' : '#2C6FA8',
-      roughness: 0.2,
-      metalness: 0.45,
+      normalMap: this.grassPbr.normalMap,
+      normalScale: new THREE.Vector2(0.35, 0.35),
+      roughness: 0.08,
+      metalness: 0.55,
     });
     this.trussMat = new THREE.MeshStandardMaterial({
       color: '#C23B2B',
-      roughness: 0.45,
-      metalness: 0.45,
+      roughness: 0.42,
+      metalness: 0.48,
     });
+
+    // 8. Planar Reflection (mirrors camera below the trackbed/road, masked & softened by roughness!)
+    this.initPlanarReflector();
 
     this.update(0);
   }
 
+  private initPlanarReflector(): void {
+    // Subtle translucent puddle reflector gliding along the trackbed / wet deck
+    const reflGeo = new THREE.PlaneGeometry(10.6, 180);
+    const reflector = new Reflector(reflGeo, {
+      clipBias: 0.004,
+      textureWidth: 512,
+      textureHeight: 512,
+      color: this.timeOfDay === 'night' ? 0x6f84a8 : this.timeOfDay === 'sunset' ? 0x9c8276 : 0x778899,
+    });
+    reflector.rotation.x = -Math.PI / 2;
+
+    // Make the reflector semi-transparent so the cracked normal-mapped asphalt & puddles show through
+    const mat = reflector.material as THREE.ShaderMaterial;
+    mat.transparent = true;
+    mat.opacity = this.timeOfDay === 'night' ? 0.28 : this.timeOfDay === 'sunset' ? 0.16 : 0.09;
+    mat.depthWrite = false;
+
+    this.planarReflector = reflector;
+    this.scene.add(reflector);
+  }
+
   public update(playerDistanceM: number): void {
+    // Keep planar reflection plane aligned beneath the train on the wet deck
+    if (this.planarReflector) {
+      const pt = getTrackPoint(this.route, playerDistanceM + 25);
+      const rightX = -pt.dz;
+      const rightZ = pt.dx;
+      this.planarReflector.position.set(
+        pt.x + rightX * 2.2,
+        pt.y + 0.035,
+        pt.z + rightZ * 2.2
+      );
+      this.planarReflector.rotation.set(-Math.PI / 2, 0, pt.heading);
+    }
+
     const centerChunk = Math.floor(playerDistanceM / CHUNK_LENGTH);
     if (centerChunk === this.currentCenterChunk) return;
     this.currentCenterChunk = centerChunk;
@@ -233,7 +343,6 @@ export class WorldStreamer {
       centerChunk + CHUNKS_AHEAD
     );
 
-    // Unload old chunks behind camera
     for (const [idx, group] of this.chunks.entries()) {
       if (idx < minChunk || idx > maxChunk) {
         this.scene.remove(group);
@@ -241,7 +350,6 @@ export class WorldStreamer {
       }
     }
 
-    // Stream in new chunks ahead
     for (let idx = minChunk; idx <= maxChunk; idx++) {
       if (!this.chunks.has(idx)) {
         const chunkGroup = this.buildChunk(idx);
@@ -257,7 +365,7 @@ export class WorldStreamer {
     const rand = mulberry32(chunkIndex * 7919 + this.route.id.charCodeAt(0) * 131);
     const dummy = new THREE.Object3D();
 
-    // 1) Instanced Sleepers (Schwellen) — main track + parallel oncoming track
+    // 1) Instanced Sleepers
     const sleeperStep = 1.4;
     const sleeperSamples = Math.floor(CHUNK_LENGTH / sleeperStep);
     const sleepers = new THREE.InstancedMesh(
@@ -265,6 +373,7 @@ export class WorldStreamer {
       this.sleeperMat,
       sleeperSamples * 2
     );
+    sleepers.receiveShadow = true;
     let si = 0;
     for (let i = 0; i < sleeperSamples; i++) {
       const s = startS + i * sleeperStep;
@@ -272,14 +381,12 @@ export class WorldStreamer {
       const rightX = -pt.dz;
       const rightZ = pt.dx;
 
-      // Main track
       dummy.position.set(pt.x, pt.y + 0.06, pt.z);
       dummy.rotation.set(0, -pt.heading, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       sleepers.setMatrixAt(si++, dummy.matrix);
 
-      // Parallel track (+4.4m right)
       dummy.position.set(pt.x + rightX * 4.4, pt.y + 0.06, pt.z + rightZ * 4.4);
       dummy.updateMatrix();
       sleepers.setMatrixAt(si++, dummy.matrix);
@@ -287,7 +394,7 @@ export class WorldStreamer {
     sleepers.instanceMatrix.needsUpdate = true;
     group.add(sleepers);
 
-    // 2) Instanced Rails & Trackbed Deck (20 segments of 5m)
+    // 2) Instanced Rails & Normal-Mapped/Roughness-Masked Trackbed Deck
     const segCount = 20;
     const segLen = CHUNK_LENGTH / segCount;
     const rails = new THREE.InstancedMesh(this.railSegGeo, this.railMat, segCount * 4);
@@ -297,6 +404,8 @@ export class WorldStreamer {
       this.route.environment === 'subway' ? this.ballastMat : this.concreteMat,
       segCount
     );
+    deckMesh.receiveShadow = true;
+    deckMesh.castShadow = this.route.environment !== 'subway';
 
     let ri = 0;
     for (let i = 0; i < segCount; i++) {
@@ -305,14 +414,12 @@ export class WorldStreamer {
       const rightX = -pt.dz;
       const rightZ = pt.dx;
 
-      // Trackbed / Viaduct deck
       dummy.position.set(pt.x + rightX * 2.2, pt.y - 0.36, pt.z + rightZ * 2.2);
       dummy.rotation.set(0, -pt.heading, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       deckMesh.setMatrixAt(i, dummy.matrix);
 
-      // 4 Rails (2 for main track, 2 for parallel track)
       const gauge = this.route.id === 'tokaido' ? 0.72 : 0.56;
       const railOffsets = [-gauge, gauge, 4.4 - gauge, 4.4 + gauge];
       for (const off of railOffsets) {
@@ -369,7 +476,6 @@ export class WorldStreamer {
       const rightX = -pt.dz;
       const rightZ = pt.dx;
 
-      // Left & Right tiled tunnel walls
       for (const sideOffset of [-3.3, 7.7]) {
         dummy.position.set(pt.x + rightX * sideOffset, pt.y + 2.4, pt.z + rightZ * sideOffset);
         dummy.rotation.set(0, -pt.heading, 0);
@@ -378,12 +484,10 @@ export class WorldStreamer {
         walls.setMatrixAt(wi++, dummy.matrix);
       }
 
-      // Tunnel ceiling
       dummy.position.set(pt.x + rightX * 2.2, pt.y + 4.7, pt.z + rightZ * 2.2);
       dummy.updateMatrix();
       ceiling.setMatrixAt(i, dummy.matrix);
 
-      // Ceiling fluorescent tube
       dummy.position.set(pt.x + rightX * 0.1, pt.y + 4.42, pt.z + rightZ * 0.1);
       dummy.updateMatrix();
       lights.setMatrixAt(i, dummy.matrix);
@@ -393,7 +497,6 @@ export class WorldStreamer {
     lights.instanceMatrix.needsUpdate = true;
     group.add(walls, ceiling, lights);
 
-    // Signal light every 200m
     if (Math.abs(Math.floor(startS / 100)) % 2 === 1) {
       const pt = getTrackPoint(this.route, startS + 40);
       const rightX = -pt.dz;
@@ -409,7 +512,7 @@ export class WorldStreamer {
       sigGroup.add(housing);
       const lamp = new THREE.Mesh(
         new THREE.CircleGeometry(0.11, 12),
-        new THREE.MeshBasicMaterial({ color: '#22C55E' })
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 2.8, 1.1), toneMapped: false })
       );
       lamp.position.set(0, 0.22, 0.16);
       sigGroup.add(lamp);
@@ -422,10 +525,14 @@ export class WorldStreamer {
     startS: number,
     dummy: THREE.Object3D
   ): void {
-    const mastCount = 3; // every ~33m
+    const mastCount = 3;
     const poles = new THREE.InstancedMesh(this.mastPoleGeo, this.mastMat, mastCount * 2);
     const beams = new THREE.InstancedMesh(this.mastBeamGeo, this.mastMat, mastCount);
     const pillars = new THREE.InstancedMesh(this.pillarGeo, this.concreteMat, mastCount * 2);
+    poles.castShadow = true;
+    beams.castShadow = true;
+    pillars.castShadow = true;
+    pillars.receiveShadow = true;
 
     let pi = 0;
     let pli = 0;
@@ -465,21 +572,20 @@ export class WorldStreamer {
   ): void {
     const midPt = getTrackPoint(this.route, startS + CHUNK_LENGTH * 0.5);
 
-    // Urban asphalt ground plane
+    // Cracked, wet/puddle roughness-masked urban asphalt
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(240, CHUNK_LENGTH + 4),
-      new THREE.MeshStandardMaterial({
-        color: this.timeOfDay === 'night' ? '#141820' : '#3C414A',
-        roughness: 0.95,
-      })
+      this.urbanRoadMat
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(midPt.x, 0, midPt.z);
+    ground.receiveShadow = true;
     group.add(ground);
 
-    // Instanced Tokyo Skyscrapers & Office Buildings
     const bldgCount = 16;
     const buildings = new THREE.InstancedMesh(this.buildingGeo, this.buildingMat, bldgCount);
+    buildings.castShadow = true;
+    buildings.receiveShadow = true;
     const neonBoxes: Array<{ x: number; y: number; z: number; w: number; h: number; matIdx: number }> = [];
 
     for (let i = 0; i < bldgCount; i++) {
@@ -502,7 +608,6 @@ export class WorldStreamer {
       dummy.updateMatrix();
       buildings.setMatrixAt(i, dummy.matrix);
 
-      // Add glowing Shibuya / Shinjuku / Akihabara neon signage on closer buildings
       if (Math.abs(lateral) < 34 && rand() > 0.35) {
         neonBoxes.push({
           x: pt.x + rightX * (isLeft ? lateral + bw * 0.52 : lateral - bw * 0.52),
@@ -526,10 +631,10 @@ export class WorldStreamer {
       group.add(sign);
     }
 
-    // Instanced Sakura (Cherry Blossom) trees along urban embankments
     const treeCount = 12;
     const trunks = new THREE.InstancedMesh(this.treeTrunkGeo, this.trunkMat, treeCount);
     const crowns = new THREE.InstancedMesh(this.treeCrownGeo, this.sakuraMat, treeCount);
+    crowns.castShadow = true;
     for (let i = 0; i < treeCount; i++) {
       const s = startS + (i + 0.5) * (CHUNK_LENGTH / treeCount);
       const pt = getTrackPoint(this.route, s);
@@ -553,7 +658,6 @@ export class WorldStreamer {
     crowns.instanceMatrix.needsUpdate = true;
     group.add(trunks, crowns);
 
-    // Pedestrian overpass every 3rd chunk
     if (Math.abs(Math.floor(startS / 100)) % 3 === 1) {
       const pt = getTrackPoint(this.route, startS + 50);
       const rightX = -pt.dz;
@@ -564,6 +668,7 @@ export class WorldStreamer {
       );
       bridge.position.set(pt.x + rightX * 2.2, pt.y + 7.4, pt.z + rightZ * 2.2);
       bridge.rotation.y = -pt.heading;
+      bridge.castShadow = true;
       group.add(bridge);
     }
   }
@@ -577,17 +682,16 @@ export class WorldStreamer {
     const midPt = getTrackPoint(this.route, startS + CHUNK_LENGTH * 0.5);
     const isRiver = isRiverBridgeAt(this.route, startS + 50);
 
-    // Wide ground / river plane
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(520, CHUNK_LENGTH + 4),
       isRiver ? this.waterMat : this.grassMat
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(midPt.x, 0, midPt.z);
+    ground.receiveShadow = true;
     group.add(ground);
 
     if (isRiver) {
-      // Iconic Japanese red steel truss bridge arches over the river
       const trussCount = 4;
       for (let i = 0; i < trussCount; i++) {
         const s = startS + (i + 0.5) * (CHUNK_LENGTH / trussCount);
@@ -602,10 +706,12 @@ export class WorldStreamer {
         for (const side of [-5.2, 5.2]) {
           const beam = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 25), this.trussMat);
           beam.position.set(side, 6.2, 0);
+          beam.castShadow = true;
           archGroup.add(beam);
 
           const post = new THREE.Mesh(new THREE.BoxGeometry(0.42, 6.4, 0.42), this.trussMat);
           post.position.set(side, 3.1, 0);
+          post.castShadow = true;
           archGroup.add(post);
         }
         const topCross = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.35, 0.35), this.trussMat);
@@ -616,7 +722,6 @@ export class WorldStreamer {
       return;
     }
 
-    // Green terraced rice paddies (Reisfelder)
     for (const side of [-1, 1]) {
       const paddy = new THREE.Mesh(
         new THREE.PlaneGeometry(85, CHUNK_LENGTH * 0.86),
@@ -624,12 +729,14 @@ export class WorldStreamer {
       );
       paddy.rotation.x = -Math.PI / 2;
       paddy.position.set(midPt.x + side * 68, 0.08, midPt.z);
+      paddy.receiveShadow = true;
       group.add(paddy);
     }
 
-    // Japanese suburban houses & low-rise buildings
     const houseCount = 12;
     const houses = new THREE.InstancedMesh(this.buildingGeo, this.buildingMat, houseCount);
+    houses.castShadow = true;
+    houses.receiveShadow = true;
     for (let i = 0; i < houseCount; i++) {
       const s = startS + rand() * CHUNK_LENGTH;
       const pt = getTrackPoint(this.route, s);
@@ -650,7 +757,6 @@ export class WorldStreamer {
     houses.instanceMatrix.needsUpdate = true;
     group.add(houses);
 
-    // Instanced trees (mix of lush green & cherry blossoms)
     const treeCount = 14;
     const trunks = new THREE.InstancedMesh(this.treeTrunkGeo, this.trunkMat, treeCount);
     const crowns = new THREE.InstancedMesh(
@@ -658,6 +764,7 @@ export class WorldStreamer {
       Math.abs(Math.floor(startS / 100)) % 4 === 0 ? this.sakuraMat : this.greenTreeMat,
       treeCount
     );
+    crowns.castShadow = true;
     for (let i = 0; i < treeCount; i++) {
       const s = startS + rand() * CHUNK_LENGTH;
       const pt = getTrackPoint(this.route, s);
@@ -689,11 +796,16 @@ export class WorldStreamer {
     stationGroup.rotation.y = -pt.heading;
 
     const pLen = station.platformLength;
-    const platMat = new THREE.MeshStandardMaterial({ color: '#C5CCD4', roughness: 0.78 });
+    const platMat = new THREE.MeshStandardMaterial({
+      map: this.concretePbr.map,
+      normalMap: this.concretePbr.normalMap,
+      roughnessMap: this.concretePbr.roughnessMap,
+      roughness: 0.95,
+      color: '#D4DBE3',
+    });
     const yellowMat = new THREE.MeshStandardMaterial({ color: '#F5C400', roughness: 0.6 });
-    const canopyMat = new THREE.MeshStandardMaterial({ color: '#2F3845', roughness: 0.6 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: '#2F3845', roughness: 0.58 });
 
-    // Platform centered slightly behind stop line so train cars line up cleanly
     const zCenter = pLen * 0.42;
 
     const buildSide = (side: -1 | 1) => {
@@ -701,27 +813,26 @@ export class WorldStreamer {
 
       const deck = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.15, pLen), platMat);
       deck.position.set(xBase, 0.56, zCenter);
+      deck.receiveShadow = true;
+      deck.castShadow = true;
       stationGroup.add(deck);
 
-      // Yellow safety tactile strip
       const tactile = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, pLen), yellowMat);
       tactile.position.set(xBase - side * 1.95, 1.16, zCenter);
       stationGroup.add(tactile);
 
-      // Overhead station canopy
       const canopy = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.22, pLen * 0.92), canopyMat);
       canopy.position.set(xBase, 4.35, zCenter);
+      canopy.castShadow = true;
       stationGroup.add(canopy);
 
-      // Glowing platform ceiling strip
       const lightStrip = new THREE.Mesh(
         new THREE.BoxGeometry(0.35, 0.08, pLen * 0.85),
-        new THREE.MeshBasicMaterial({ color: '#FFFDF5' })
+        this.tunnelLightMat
       );
       lightStrip.position.set(xBase, 4.22, zCenter);
       stationGroup.add(lightStrip);
 
-      // Station Name Signage facing the player
       const signTex = createStationSignTexture(station, this.route.lineColor);
       const signMat = new THREE.MeshBasicMaterial({ map: signTex });
       for (const zOff of [10, 45]) {
@@ -738,7 +849,6 @@ export class WorldStreamer {
       buildSide(1);
     }
 
-    // Bright GREEN Stopping Zone (Haltebereich) right at station.distanceM (local z = 0)
     const stopZone = new THREE.Mesh(
       new THREE.PlaneGeometry(3.2, 4.2),
       new THREE.MeshBasicMaterial({ map: this.stopLineTex })
@@ -747,7 +857,6 @@ export class WorldStreamer {
     stopZone.position.set(0, 0.26, 0);
     stationGroup.add(stopZone);
 
-    // Glowing vertical green target beacon post next to stop line
     const beaconPole = new THREE.Mesh(
       new THREE.BoxGeometry(0.14, 2.8, 0.14),
       new THREE.MeshBasicMaterial({ color: '#10B981' })
@@ -757,12 +866,11 @@ export class WorldStreamer {
 
     const beaconTop = new THREE.Mesh(
       new THREE.BoxGeometry(0.55, 0.55, 0.18),
-      new THREE.MeshBasicMaterial({ color: '#34D399' })
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 2.2, 1.3), toneMapped: false })
     );
     beaconTop.position.set(-2.15, 3.0, 0);
     stationGroup.add(beaconTop);
 
-    // Subtle platform point light for night/subway ambiance
     const pLight = new THREE.PointLight('#FFF3DC', 18, 45);
     pLight.position.set(0, 4.0, 12);
     stationGroup.add(pLight);
@@ -775,6 +883,15 @@ export class WorldStreamer {
       this.scene.remove(group);
     }
     this.chunks.clear();
+    if (this.planarReflector) {
+      this.scene.remove(this.planarReflector);
+      this.planarReflector.dispose();
+    }
+    this.asphaltPbr.dispose();
+    this.concretePbr.dispose();
+    this.grassPbr.dispose();
+    this.ricePbr.dispose();
+    this.tilePbr.dispose();
     this.windowTex.dispose();
     this.stopLineTex.dispose();
   }
