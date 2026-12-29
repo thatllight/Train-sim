@@ -28,6 +28,7 @@ function createInitialHud(config: SimConfig): HudSnapshot {
     headlightsOn: route.environment === 'subway' || config.timeOfDay !== 'day',
     wipersOn: false,
     soundMuted: false,
+    lofiEnabled: true,
     stationPhase: 'driving',
     dwellRemainingS: 0,
     totalScore: 0,
@@ -94,6 +95,7 @@ export default function App() {
         onToggleHeadlights={() => engineRef.current?.toggleHeadlights()}
         onToggleWipers={() => engineRef.current?.toggleWipers()}
         onToggleMute={() => engineRef.current?.toggleMute()}
+        onToggleLofi={() => engineRef.current?.toggleLofi()}
         onHorn={() => engineRef.current?.soundHorn()}
         onRestart={() => setRunKey((k) => k + 1)}
         onExitMenu={() => setIsDriving(false)}

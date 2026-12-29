@@ -8,8 +8,11 @@ import {
   createCatenaryGantryGeometry,
   createJapaneseHouseGeometry,
   createJapaneseTowerGeometry,
+  createMountainGeometry,
   createRailProfileGeometry,
   createStreetLampGeometry,
+  createToriiGateGeometry,
+  createTraditionalMinkaGeometry,
   createViaductPierGeometry,
 } from './ProceduralModels';
 import {
@@ -167,6 +170,9 @@ export class WorldStreamer {
   private shrubGeo: THREE.BufferGeometry;
   private towerGeo = createJapaneseTowerGeometry();
   private houseGeo = createJapaneseHouseGeometry();
+  private minkaGeo = createTraditionalMinkaGeometry();
+  private toriiGeo = createToriiGateGeometry();
+  private mountainGeo = createMountainGeometry();
   // 4.8m overlapping tunnel segments every 4m -> airtight smooth curved tunnels!
   private tilePanelGeo = new THREE.BoxGeometry(0.32, 4.9, 4.85);
   private tunnelCeilingGeo = new THREE.BoxGeometry(12.2, 0.45, 4.85);
@@ -187,6 +193,9 @@ export class WorldStreamer {
   private mastMat: THREE.MeshStandardMaterial;
   private buildingMat: THREE.MeshStandardMaterial;
   private buildingAltMat: THREE.MeshStandardMaterial;
+  private minkaMat: THREE.MeshStandardMaterial;
+  private toriiMat: THREE.MeshStandardMaterial;
+  private mountainMat: THREE.MeshStandardMaterial;
   private sakuraMat: THREE.MeshStandardMaterial;
   private greenTreeMat: THREE.MeshStandardMaterial;
   private trunkMat: THREE.MeshStandardMaterial;
@@ -374,6 +383,34 @@ export class WorldStreamer {
       roughness: 0.36,
       metalness: 0.62,
       envMapIntensity: 1.25,
+    });
+    this.minkaMat = new THREE.MeshStandardMaterial({
+      map: this.facadePbr.map,
+      normalMap: this.facadePbr.normalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      aoMap: this.facadePbr.aoMap,
+      aoMapIntensity: 0.55,
+      color: timeOfDay === 'night' ? '#8C7A68' : timeOfDay === 'sunset' ? '#D6C2A8' : '#E8DFD1',
+      emissive: timeOfDay === 'night' ? '#FFCA78' : timeOfDay === 'sunset' ? '#FFB964' : '#000000',
+      emissiveMap: this.facadePbr.emissiveMap,
+      emissiveIntensity: timeOfDay === 'night' ? 1.4 : timeOfDay === 'sunset' ? 0.55 : 0,
+      roughness: 0.86,
+      metalness: 0.05,
+    });
+    this.toriiMat = new THREE.MeshStandardMaterial({
+      color: timeOfDay === 'night' ? '#A8261B' : '#D9381E',
+      roughness: 0.42,
+      metalness: 0.08,
+    });
+    this.mountainMat = new THREE.MeshStandardMaterial({
+      map: this.grassPbr.map,
+      normalMap: this.grassPbr.normalMap,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      aoMap: this.grassPbr.aoMap,
+      aoMapIntensity: 0.6,
+      color: timeOfDay === 'night' ? '#172924' : timeOfDay === 'sunset' ? '#495E46' : '#3E6B47',
+      roughness: 0.92,
+      metalness: 0.02,
     });
 
     this.initPlanarReflector();
@@ -990,6 +1027,29 @@ export class WorldStreamer {
     bulbs.instanceMatrix.needsUpdate = true;
     group.add(lamps, bulbs);
 
+    // Forested Kamakura / Shonan coastal hills along the inland (right) side
+    const hillCount = 3;
+    const hills = new THREE.InstancedMesh(this.mountainGeo, this.mountainMat, hillCount);
+    for (let i = 0; i < hillCount; i++) {
+      const s = startS + (i + 0.5) * (CHUNK_LENGTH / hillCount);
+      const pt = getTrackPoint(this.route, s);
+      const rx = -pt.dz;
+      const rz = pt.dx;
+      const lat = 175 + rand() * 115;
+      const rad = 90 + rand() * 65;
+      const h = 38 + rand() * 48;
+      dummy.position.set(pt.x + rx * lat, -2, pt.z + rz * lat);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(rad, h, rad);
+      dummy.updateMatrix();
+      hills.setMatrixAt(i, dummy.matrix);
+      instCol.setHSL(0.35 + rand() * 0.06, 0.25, 0.75 + rand() * 0.2);
+      hills.setColorAt(i, instCol);
+    }
+    hills.instanceMatrix.needsUpdate = true;
+    if (hills.instanceColor) hills.instanceColor.needsUpdate = true;
+    group.add(hills);
+
     // Iconic Kamakurakokomae-style yellow/black Fumikiri level crossing every 200m!
     if (Math.abs(Math.floor(startS / 100)) % 2 === 1 && !this.isInsideAnyStation(startS + 50)) {
       const pt = getTrackPoint(this.route, startS + 50);
@@ -1246,122 +1306,295 @@ export class WorldStreamer {
       const rz = midPt.dx;
       const chunkNum = Math.abs(Math.floor(startS / 100));
 
-      // Shimmering Japanese Lakes & Ponds (Seen) on alternating rural chunks!
-      if (chunkNum % 3 === 0) {
-        const lakeSide = chunkNum % 6 === 0 ? -1 : 1;
-        const lakeGeo = new THREE.CircleGeometry(78, 28);
-        const lake = new THREE.Mesh(lakeGeo, this.waterMat);
-        lake.rotation.x = -Math.PI / 2;
-        lake.scale.set(1.35, 0.85, 1);
-        lake.position.set(midPt.x + rx * lakeSide * 98, 0.08, midPt.z + rz * lakeSide * 98);
-        group.add(lake);
-      }
+      // Assign distinct non-overlapping land-use zones for left (-1) and right (+1) near-fields:
+      // 'paddy' (24..104m), 'lake' (36..152m), or 'village' (traditional Japanese Inaka hamlet)
+      type RuralZone = 'paddy' | 'lake' | 'village';
+      const mod = chunkNum % 4;
+      const leftZone: RuralZone =
+        mod === 0 ? 'lake' : mod === 1 ? 'paddy' : mod === 2 ? 'village' : 'paddy';
+      const rightZone: RuralZone =
+        mod === 0 ? 'village' : mod === 1 ? 'paddy' : mod === 2 ? 'paddy' : 'village';
+      const zoneFor = (side: -1 | 1): RuralZone => (side === -1 ? leftZone : rightZone);
 
-      // Terraced Green Rice Paddies (Reisfelder) with raised earth bunds (Aze)
       const paddyMat = new THREE.MeshStandardMaterial({
         map: this.ricePbr.map,
         normalMap: this.ricePbr.normalMap,
         aoMap: this.ricePbr.aoMap,
         aoMapIntensity: 0.5,
         color: this.timeOfDay === 'night' ? '#253D2A' : this.timeOfDay === 'sunset' ? '#7E9147' : '#79B34C',
-        roughness: 0.36, // Water-filled paddy sheen
+        roughness: 0.34, // Water-filled rice paddy sheen
         metalness: 0.14,
       });
       const bundMat = new THREE.MeshStandardMaterial({ color: '#5A6D43', roughness: 0.92 });
 
-      for (const side of [-1, 1]) {
-        if (chunkNum % 3 === 0 && ((chunkNum % 6 === 0 && side === -1) || (chunkNum % 6 !== 0 && side === 1))) {
-          continue;
-        }
-        const paddy = new THREE.Mesh(new THREE.PlaneGeometry(115, CHUNK_LENGTH * 0.9), paddyMat);
-        paddy.rotation.set(-Math.PI / 2, 0, -midPt.heading);
-        paddy.position.set(midPt.x + rx * side * 78, 0.05, midPt.z + rz * side * 78);
-        paddy.receiveShadow = true;
-        group.add(paddy);
+      const minkaPlacements: Array<{ x: number; z: number; heading: number; w: number; h: number; d: number }> = [];
+      const treePlacements: Array<{ x: number; z: number; sc: number; rotY: number }> = [];
+      const shrubPlacements: Array<{ x: number; z: number; sc: number; rotY: number }> = [];
+      const toriiPlacements: Array<{ x: number; z: number; heading: number }> = [];
 
-        // Raised paddy divider ridge
-        const bund = new THREE.Mesh(new THREE.BoxGeometry(115, 0.25, 1.4), bundMat);
-        bund.position.set(midPt.x + rx * side * 78, 0.12, midPt.z + rz * side * 78);
-        bund.rotation.y = -midPt.heading;
-        group.add(bund);
+      for (const side of [-1, 1] as const) {
+        const zone = zoneFor(side);
+
+        if (zone === 'lake') {
+          const lakeGeo = new THREE.CircleGeometry(62, 28);
+          const lake = new THREE.Mesh(lakeGeo, this.waterMat);
+          lake.rotation.x = -Math.PI / 2;
+          lake.scale.set(1.2, 0.85, 1);
+          lake.position.set(midPt.x + rx * side * 96, 0.07, midPt.z + rz * side * 96);
+          group.add(lake);
+
+          // Trees strictly behind the lakeshore (lateral > 160m)
+          for (let i = 0; i < 6; i++) {
+            const s = startS + rand() * CHUNK_LENGTH;
+            const pt = getTrackPoint(this.route, s);
+            const rrx = -pt.dz;
+            const rrz = pt.dx;
+            const lat = side * (162 + rand() * 34);
+            treePlacements.push({
+              x: pt.x + rrx * lat,
+              z: pt.z + rrz * lat,
+              sc: 1.0 + rand() * 0.8,
+              rotY: rand() * Math.PI * 2,
+            });
+          }
+        } else if (zone === 'paddy') {
+          // Pure terraced green rice paddies spanning lateral 24..104m (width 80m, center 64m)
+          // ZERO houses, ZERO trees, ZERO shrubs spawn inside this paddy zone!
+          const paddy = new THREE.Mesh(new THREE.PlaneGeometry(80, CHUNK_LENGTH * 0.92), paddyMat);
+          paddy.rotation.set(-Math.PI / 2, 0, -midPt.heading);
+          paddy.position.set(midPt.x + rx * side * 64, 0.05, midPt.z + rz * side * 64);
+          paddy.receiveShadow = true;
+          group.add(paddy);
+
+          // Raised earth divider ridges (Aze)
+          for (const zOff of [-CHUNK_LENGTH * 0.23, CHUNK_LENGTH * 0.23]) {
+            const bPt = getTrackPoint(this.route, startS + CHUNK_LENGTH * 0.5 + zOff);
+            const brx = -bPt.dz;
+            const brz = bPt.dx;
+            const bund = new THREE.Mesh(new THREE.BoxGeometry(80, 0.22, 1.2), bundMat);
+            bund.position.set(bPt.x + brx * side * 64, 0.11, bPt.z + brz * side * 64);
+            bund.rotation.y = -bPt.heading;
+            group.add(bund);
+          }
+
+          // Low shrubs strictly along the railway embankment (11..18m, well clear of paddy at 24m)
+          for (let i = 0; i < 6; i++) {
+            const s = startS + rand() * CHUNK_LENGTH;
+            const pt = getTrackPoint(this.route, s);
+            const rrx = -pt.dz;
+            const rrz = pt.dx;
+            const lat = side * (11.5 + rand() * 6.0);
+            shrubPlacements.push({
+              x: pt.x + rrx * lat,
+              z: pt.z + rrz * lat,
+              sc: 0.7 + rand() * 0.55,
+              rotY: rand() * Math.PI * 2,
+            });
+          }
+
+          // Forested hillside tree line strictly BEHIND the rice paddies (116..185m)
+          for (let i = 0; i < 12; i++) {
+            const s = startS + rand() * CHUNK_LENGTH;
+            const pt = getTrackPoint(this.route, s);
+            const rrx = -pt.dz;
+            const rrz = pt.dx;
+            const lat = side * (116 + rand() * 68);
+            treePlacements.push({
+              x: pt.x + rrx * lat,
+              z: pt.z + rrz * lat,
+              sc: 1.0 + rand() * 0.9,
+              rotY: rand() * Math.PI * 2,
+            });
+          }
+
+          // Occasional solitary hillside farmhouse well behind the paddies (122..155m)
+          if (rand() > 0.35) {
+            const s = startS + 25 + rand() * 50;
+            const pt = getTrackPoint(this.route, s);
+            const rrx = -pt.dz;
+            const rrz = pt.dx;
+            const lat = side * (122 + rand() * 32);
+            minkaPlacements.push({
+              x: pt.x + rrx * lat,
+              z: pt.z + rrz * lat,
+              heading: pt.heading,
+              w: 9 + rand() * 3,
+              h: 6.8 + rand() * 2,
+              d: 8 + rand() * 3,
+            });
+          }
+        } else {
+          // Traditional Rural Japanese Village (Inaka / Satoyama) with Minka farmhouses,
+          // village gardens, sakura/cedar trees & iconic vermilion Shinto Torii shrine gate!
+          const villageHouses = 5 + Math.floor(rand() * 4);
+          for (let i = 0; i < villageHouses; i++) {
+            const s = startS + 10 + (i / villageHouses) * (CHUNK_LENGTH - 20) + (rand() - 0.5) * 6;
+            const pt = getTrackPoint(this.route, s);
+            const rrx = -pt.dz;
+            const rrz = pt.dx;
+            const lat = side * (24 + (i % 2) * 26 + rand() * 24);
+            minkaPlacements.push({
+              x: pt.x + rrx * lat,
+              z: pt.z + rrz * lat,
+              heading: pt.heading + (rand() - 0.5) * 0.25,
+              w: 8.5 + rand() * 4.5,
+              h: 6.2 + rand() * 2.8,
+              d: 7.5 + rand() * 4.0,
+            });
+          }
+
+          // Iconic red Shinto Torii gate at village hillside shrine entrance
+          if (chunkNum % 2 === 0 || rand() > 0.45) {
+            const s = startS + 30 + rand() * 40;
+            const pt = getTrackPoint(this.route, s);
+            const rrx = -pt.dz;
+            const rrz = pt.dx;
+            const lat = side * (32 + rand() * 28);
+            toriiPlacements.push({
+              x: pt.x + rrx * lat,
+              z: pt.z + rrz * lat,
+              heading: pt.heading + (side === -1 ? Math.PI / 2 : -Math.PI / 2),
+            });
+          }
+
+          // Village garden & shrine cedar/sakura trees (never overlapping paddies)
+          for (let i = 0; i < 14; i++) {
+            const s = startS + rand() * CHUNK_LENGTH;
+            const pt = getTrackPoint(this.route, s);
+            const rrx = -pt.dz;
+            const rrz = pt.dx;
+            const lat = side * (16 + rand() * 140);
+            treePlacements.push({
+              x: pt.x + rrx * lat,
+              z: pt.z + rrz * lat,
+              sc: 0.95 + rand() * 0.85,
+              rotY: rand() * Math.PI * 2,
+            });
+          }
+
+          for (let i = 0; i < 10; i++) {
+            const s = startS + rand() * CHUNK_LENGTH;
+            const pt = getTrackPoint(this.route, s);
+            const rrx = -pt.dz;
+            const rrz = pt.dx;
+            const lat = side * (12 + rand() * 64);
+            shrubPlacements.push({
+              x: pt.x + rrx * lat,
+              z: pt.z + rrz * lat,
+              sc: 0.75 + rand() * 0.7,
+              rotY: rand() * Math.PI * 2,
+            });
+          }
+        }
       }
 
-      // Sparse traditional rural Japanese pitched-roof farmhouses (GPU instanced + instanceColor)
-      const farmCount = 6;
-      const farms = new THREE.InstancedMesh(this.houseGeo, this.buildingAltMat, farmCount);
-      farms.castShadow = true;
-      farms.receiveShadow = true;
-      for (let i = 0; i < farmCount; i++) {
-        const s = startS + rand() * CHUNK_LENGTH;
+      // Instanced Traditional Minka Farmhouses
+      if (minkaPlacements.length > 0) {
+        const minkas = new THREE.InstancedMesh(this.minkaGeo, this.minkaMat, minkaPlacements.length);
+        minkas.castShadow = true;
+        minkas.receiveShadow = true;
+        for (let i = 0; i < minkaPlacements.length; i++) {
+          const m = minkaPlacements[i];
+          dummy.position.set(m.x, m.h * 0.5, m.z);
+          dummy.rotation.set(0, -m.heading, 0);
+          dummy.scale.set(m.w, m.h, m.d);
+          dummy.updateMatrix();
+          minkas.setMatrixAt(i, dummy.matrix);
+          instCol.setHSL(0.07 + rand() * 0.04, 0.16 + rand() * 0.1, 0.72 + rand() * 0.22);
+          minkas.setColorAt(i, instCol);
+        }
+        minkas.instanceMatrix.needsUpdate = true;
+        if (minkas.instanceColor) minkas.instanceColor.needsUpdate = true;
+        group.add(minkas);
+      }
+
+      // Instanced Vermilion Shinto Torii Gates
+      if (toriiPlacements.length > 0) {
+        const toriis = new THREE.InstancedMesh(this.toriiGeo, this.toriiMat, toriiPlacements.length);
+        toriis.castShadow = true;
+        for (let i = 0; i < toriiPlacements.length; i++) {
+          const t = toriiPlacements[i];
+          dummy.position.set(t.x, 0, t.z);
+          dummy.rotation.set(0, -t.heading, 0);
+          dummy.scale.set(1.15, 1.15, 1.15);
+          dummy.updateMatrix();
+          toriis.setMatrixAt(i, dummy.matrix);
+        }
+        toriis.instanceMatrix.needsUpdate = true;
+        group.add(toriis);
+      }
+
+      // Instanced Branching Trees (guaranteed clear of paddies & lakes!)
+      if (treePlacements.length > 0) {
+        const trunks = new THREE.InstancedMesh(this.treeTrunkGeo, this.trunkMat, treePlacements.length);
+        const leaves = new THREE.InstancedMesh(
+          this.treeLeavesGeo,
+          chunkNum % 4 === 2 ? this.sakuraMat : this.greenTreeMat,
+          treePlacements.length
+        );
+        leaves.castShadow = true;
+        for (let i = 0; i < treePlacements.length; i++) {
+          const t = treePlacements[i];
+          dummy.position.set(t.x, 0, t.z);
+          dummy.rotation.set(0, t.rotY, 0);
+          dummy.scale.set(t.sc, t.sc, t.sc);
+          dummy.updateMatrix();
+          trunks.setMatrixAt(i, dummy.matrix);
+          leaves.setMatrixAt(i, dummy.matrix);
+          instCol.setRGB(0.82 + rand() * 0.28, 0.84 + rand() * 0.24, 0.8 + rand() * 0.22);
+          leaves.setColorAt(i, instCol);
+        }
+        trunks.instanceMatrix.needsUpdate = true;
+        leaves.instanceMatrix.needsUpdate = true;
+        if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
+        group.add(trunks, leaves);
+      }
+
+      // Instanced Embankment & Village Shrubs (guaranteed clear of paddies!)
+      if (shrubPlacements.length > 0) {
+        const shrubs = new THREE.InstancedMesh(this.shrubGeo, this.greenTreeMat, shrubPlacements.length);
+        shrubs.receiveShadow = true;
+        for (let i = 0; i < shrubPlacements.length; i++) {
+          const sh = shrubPlacements[i];
+          dummy.position.set(sh.x, 0, sh.z);
+          dummy.rotation.set(0, sh.rotY, 0);
+          dummy.scale.set(sh.sc, sh.sc * 0.85, sh.sc);
+          dummy.updateMatrix();
+          shrubs.setMatrixAt(i, dummy.matrix);
+          instCol.setRGB(0.76 + rand() * 0.3, 0.84 + rand() * 0.22, 0.72 + rand() * 0.2);
+          shrubs.setColorAt(i, instCol);
+        }
+        shrubs.instanceMatrix.needsUpdate = true;
+        if (shrubs.instanceColor) shrubs.instanceColor.needsUpdate = true;
+        group.add(shrubs);
+      }
+
+      // Scenic Japanese Countryside Mountain Ranges (Yama / Hakone / Alps foothills) on both sides!
+      const mtnCount = 6;
+      const mountains = new THREE.InstancedMesh(this.mountainGeo, this.mountainMat, mtnCount);
+      mountains.receiveShadow = true;
+      for (let i = 0; i < mtnCount; i++) {
+        const s = startS + (i / mtnCount) * CHUNK_LENGTH + rand() * 18;
         const pt = getTrackPoint(this.route, s);
         const rrx = -pt.dz;
         const rrz = pt.dx;
         const side = i % 2 === 0 ? -1 : 1;
-        const lateral = side * (26 + rand() * 140);
-        dummy.position.set(pt.x + rrx * lateral, 3.6, pt.z + rrz * lateral);
-        dummy.rotation.set(0, -pt.heading, 0);
-        dummy.scale.set(8 + rand() * 4, 7.2, 7 + rand() * 4);
-        dummy.updateMatrix();
-        farms.setMatrixAt(i, dummy.matrix);
-        instCol.setHSL(0.08 + rand() * 0.05, 0.15, 0.8 + rand() * 0.15);
-        farms.setColorAt(i, instCol);
-      }
-      farms.instanceMatrix.needsUpdate = true;
-      if (farms.instanceColor) farms.instanceColor.needsUpdate = true;
-      group.add(farms);
-
-      // Abundant branching leafy forests & sakura clusters along lakeshores & hillsides
-      const treeCount = 34;
-      const trunks = new THREE.InstancedMesh(this.treeTrunkGeo, this.trunkMat, treeCount);
-      const leaves = new THREE.InstancedMesh(
-        this.treeLeavesGeo,
-        chunkNum % 4 === 1 ? this.sakuraMat : this.greenTreeMat,
-        treeCount
-      );
-      leaves.castShadow = true;
-      for (let i = 0; i < treeCount; i++) {
-        const s = startS + rand() * CHUNK_LENGTH;
-        const pt = getTrackPoint(this.route, s);
-        const rrx = -pt.dz;
-        const rrz = pt.dx;
-        const lateral = (i % 2 === 0 ? -1 : 1) * (14 + rand() * 165);
-        const sc = 0.95 + rand() * 0.9;
-        dummy.position.set(pt.x + rrx * lateral, 0, pt.z + rrz * lateral);
+        const lateral = side * (225 + rand() * 175);
+        const radius = 115 + rand() * 110;
+        const height = 52 + rand() * 98;
+        dummy.position.set(pt.x + rrx * lateral, -3, pt.z + rrz * lateral);
         dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-        dummy.scale.set(sc, sc, sc);
+        dummy.scale.set(radius, height, radius * (0.85 + rand() * 0.35));
         dummy.updateMatrix();
-        trunks.setMatrixAt(i, dummy.matrix);
-        leaves.setMatrixAt(i, dummy.matrix);
-        instCol.setRGB(0.82 + rand() * 0.28, 0.84 + rand() * 0.24, 0.8 + rand() * 0.22);
-        leaves.setColorAt(i, instCol);
+        mountains.setMatrixAt(i, dummy.matrix);
+        // Natural Japanese cedar-green & misty blue-green mountain variation
+        instCol.setHSL(0.36 + rand() * 0.08, 0.22 + rand() * 0.14, 0.72 + rand() * 0.26);
+        mountains.setColorAt(i, instCol);
       }
-      trunks.instanceMatrix.needsUpdate = true;
-      leaves.instanceMatrix.needsUpdate = true;
-      if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
-      group.add(trunks, leaves);
+      mountains.instanceMatrix.needsUpdate = true;
+      if (mountains.instanceColor) mountains.instanceColor.needsUpdate = true;
+      group.add(mountains);
 
-      // Instanced embankment shrubs along rural Shinkansen corridor
-      const shrubCount = 26;
-      const shrubs = new THREE.InstancedMesh(this.shrubGeo, this.greenTreeMat, shrubCount);
-      shrubs.receiveShadow = true;
-      for (let i = 0; i < shrubCount; i++) {
-        const s = startS + rand() * CHUNK_LENGTH;
-        const pt = getTrackPoint(this.route, s);
-        const rrx = -pt.dz;
-        const rrz = pt.dx;
-        const lateral = (i % 2 === 0 ? -1 : 1) * (11 + rand() * 48);
-        const sc = 0.8 + rand() * 0.85;
-        dummy.position.set(pt.x + rrx * lateral, 0, pt.z + rrz * lateral);
-        dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-        dummy.scale.set(sc, sc * 0.85, sc);
-        dummy.updateMatrix();
-        shrubs.setMatrixAt(i, dummy.matrix);
-        instCol.setRGB(0.76 + rand() * 0.3, 0.84 + rand() * 0.22, 0.72 + rand() * 0.2);
-        shrubs.setColorAt(i, instCol);
-      }
-      shrubs.instanceMatrix.needsUpdate = true;
-      if (shrubs.instanceColor) shrubs.instanceColor.needsUpdate = true;
-      group.add(shrubs);
       return;
     }
 
@@ -1778,6 +2011,9 @@ export class WorldStreamer {
     this.shrubGeo.dispose();
     this.towerGeo.dispose();
     this.houseGeo.dispose();
+    this.minkaGeo.dispose();
+    this.toriiGeo.dispose();
+    this.mountainGeo.dispose();
     this.asphaltPbr.dispose();
     this.ballastPbr.dispose();
     this.concretePbr.dispose();

@@ -462,17 +462,23 @@ export function createEnvironment(
       // Exact 1:1 geographic bearing & distance from the player's real GPS position to Mt. Fuji!
       const dx = fujiWorld.x - playerPos.x;
       const dz = fujiWorld.z - playerPos.z;
-      const realDistM = Math.max(12000, Math.hypot(dx, dz));
+      const realDistM = Math.max(8000, Math.hypot(dx, dz));
       const dirX = dx / realDistM;
       const dirZ = dz / realDistM;
 
-      // Project Mt. Fuji onto the sky-horizon distance (2000m) along its EXACT real compass vector,
-      // scaling its angular height realistically (huge near Shin-Fuji ~24km, delicate silhouette from Tokyo ~100km)
-      const visualDist = 2000;
-      const angularScale = THREE.MathUtils.clamp((32000 / realDistM) * 0.72, 0.36, 1.35);
+      // Smoothly bring Mt. Fuji right beside the corridor near Odawara / Mishima / Shin-Fuji
+      // so the train genuinely drives right past its towering snow-capped slopes with real parallax!
+      const closeFactor = THREE.MathUtils.clamp(1 - (realDistM - 22000) / 62000, 0, 1);
+      const smoothClose = closeFactor * closeFactor * (3 - 2 * closeFactor);
+      const visualDist = THREE.MathUtils.lerp(1950, 940, smoothClose);
+      const angularScale = THREE.MathUtils.clamp(
+        0.52 + smoothClose * 0.92,
+        0.48,
+        1.52
+      );
       fujiGroup.position.set(
         playerPos.x + dirX * visualDist,
-        -26,
+        -22,
         playerPos.z + dirZ * visualDist
       );
       fujiGroup.scale.setScalar(angularScale);

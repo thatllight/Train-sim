@@ -347,3 +347,127 @@ export function createStreetLampGeometry(): THREE.BufferGeometry {
 
   return mergeProceduralGeometries(parts);
 }
+
+/**
+ * Procedural Traditional Rural Japanese Minka / Kominka Farmhouse (unit-normalized [-0.5..+0.5]):
+ * - Raised stone/wooden foundation & engawa veranda deck
+ * - Timber-framed white plaster walls
+ * - Wide overhanging dark kawara irimoya pitched roof with heavy ridge beam & gable ends
+ */
+export function createTraditionalMinkaGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+
+  // Stone foundation & engawa wooden veranda
+  const base = new THREE.BoxGeometry(1.06, 0.1, 1.04);
+  base.translate(0, -0.45, 0);
+  parts.push(base);
+
+  // Main plaster & timber house body
+  const walls = new THREE.BoxGeometry(0.88, 0.48, 0.84);
+  walls.translate(0, -0.16, 0);
+  parts.push(walls);
+
+  // Lower sweeping veranda eaves
+  const lowerEaves = new THREE.BoxGeometry(1.16, 0.055, 1.12);
+  lowerEaves.translate(0, 0.09, 0);
+  parts.push(lowerEaves);
+
+  // Steep pitched traditional irimoya/gassho roof
+  const mainRoof = new THREE.ConeGeometry(0.86, 0.42, 4);
+  mainRoof.rotateY(Math.PI / 4);
+  mainRoof.scale(1.05, 1.0, 0.96);
+  mainRoof.translate(0, 0.31, 0);
+  parts.push(mainRoof);
+
+  // Heavy kawara ridge beam (mune) with decorative end tiles (onigawara)
+  const ridge = new THREE.BoxGeometry(0.46, 0.07, 0.09);
+  ridge.translate(0, 0.51, 0);
+  parts.push(ridge);
+
+  for (const side of [-0.24, 0.24]) {
+    const onigawara = new THREE.BoxGeometry(0.06, 0.11, 0.12);
+    onigawara.translate(side, 0.53, 0);
+    parts.push(onigawara);
+  }
+
+  return mergeProceduralGeometries(parts);
+}
+
+/**
+ * Procedural Traditional Japanese Shinto Torii Gate (approx 5.2m tall, 4.4m wide)
+ * for rural shrines & countryside village entrances.
+ */
+export function createToriiGateGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+
+  // Twin slightly inward-leaning hashira pillars with stone pedestals
+  for (const side of [-1.45, 1.45]) {
+    const pillar = new THREE.CylinderGeometry(0.16, 0.21, 4.6, 10);
+    pillar.rotateZ(side > 0 ? 0.04 : -0.04);
+    pillar.translate(side, 2.3, 0);
+    parts.push(pillar);
+
+    const plinth = new THREE.CylinderGeometry(0.28, 0.32, 0.45, 10);
+    plinth.translate(side, 0.22, 0);
+    parts.push(plinth);
+  }
+
+  // Lower horizontal nuki tie beam
+  const nuki = new THREE.BoxGeometry(4.1, 0.26, 0.2);
+  nuki.translate(0, 3.65, 0);
+  parts.push(nuki);
+
+  // Center gakuzuka plaque strut
+  const plaque = new THREE.BoxGeometry(0.32, 0.72, 0.18);
+  plaque.translate(0, 4.05, 0);
+  parts.push(plaque);
+
+  // Upper kasagi curved top lintel (3-part upturned sweep)
+  const kasagiCenter = new THREE.BoxGeometry(3.6, 0.3, 0.38);
+  kasagiCenter.translate(0, 4.55, 0);
+  parts.push(kasagiCenter);
+
+  for (const side of [-1, 1]) {
+    const wing = new THREE.BoxGeometry(0.95, 0.26, 0.38);
+    wing.rotateZ(side * 0.22);
+    wing.translate(side * 2.15, 4.64, 0);
+    parts.push(wing);
+  }
+
+  return mergeProceduralGeometries(parts);
+}
+
+/**
+ * Procedural Rugged Japanese Mountain / Forested Foothill (unit radius ~1, height ~1, base at y = 0).
+ * Uses organic ridged multi-harmonic radial sculpting so instanced mountain ranges look natural!
+ */
+export function createMountainGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.ConeGeometry(1.0, 1.0, 22, 10, false);
+  geo.translate(0, 0.5, 0);
+
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+
+    const h = Math.max(0, Math.min(1, y));
+    const angle = Math.atan2(z, x);
+
+    // Organic Japanese mountain ridge spurs & foothills flare
+    const flare = 1.0 + Math.pow(1.0 - h, 2.0) * 0.35;
+    const ridge =
+      1.0 +
+      Math.sin(angle * 3.0 + 0.5) * 0.16 * (1 - h * 0.5) +
+      Math.cos(angle * 5.0 - 1.1) * 0.11 +
+      Math.sin(angle * 9.0 + h * 4.0) * 0.05;
+
+    // Slightly rounded natural peak instead of razor-sharp geometric cone tip
+    const ny = h > 0.88 ? 0.88 + (h - 0.88) * 0.45 : h;
+    pos.setXYZ(i, x * flare * ridge, ny, z * flare * ridge);
+  }
+
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}

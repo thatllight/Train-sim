@@ -132,6 +132,7 @@ export interface HudSnapshot {
   headlightsOn: boolean;
   wipersOn: boolean;
   soundMuted: boolean;
+  lofiEnabled: boolean;
   stationPhase: StationPhase;
   dwellRemainingS: number;
   totalScore: number;

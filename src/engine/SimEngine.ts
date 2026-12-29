@@ -220,12 +220,21 @@ export class SimEngine {
     this.emitHudSnapshot();
   }
 
+  public toggleLofi(): void {
+    this.sound.init();
+    this.sound.setLofiEnabled(!this.sound.isLofiEnabled());
+    this.emitHudSnapshot();
+  }
+
   public soundHorn(): void {
     this.sound.playHorn();
   }
 
   private handleKeyDown = (e: KeyboardEvent) => {
-    if (e.repeat && (e.code === 'KeyC' || e.code === 'KeyL' || e.code === 'KeyH' || e.code === 'KeyV')) {
+    if (
+      e.repeat &&
+      (e.code === 'KeyC' || e.code === 'KeyL' || e.code === 'KeyH' || e.code === 'KeyV' || e.code === 'KeyM')
+    ) {
       return;
     }
 
@@ -255,6 +264,9 @@ export class SimEngine {
         break;
       case 'KeyV':
         this.toggleWipers();
+        break;
+      case 'KeyM':
+        this.toggleLofi();
         break;
     }
   };
@@ -441,6 +453,7 @@ export class SimEngine {
       headlightsOn: this.headlightsOn,
       wipersOn: this.wipersOn,
       soundMuted: this.sound.isMuted(),
+      lofiEnabled: this.sound.isLofiEnabled(),
       stationPhase: this.physics.stationPhase,
       dwellRemainingS: this.physics.dwellRemainingS,
       totalScore: this.physics.totalScore,

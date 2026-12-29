@@ -157,21 +157,27 @@ export function getTrackY(route: RouteDef, s: number): number {
     return 0.25 + elevFactor * 6.25;
   }
 
-  // Shinkansen: elevated near major cities & river bridges, smoothly descends to ground-level countryside embankments!
+  // Shinkansen: primarily ground-level embankments (0.32m), smoothly rising onto elevated viaducts
+  // only right around major city terminals, river bridges, and occasional brief highway overpasses!
   let minStationDist = Infinity;
   for (const st of route.stations) {
     const d = Math.abs(s - st.distanceM);
     if (d < minStationDist) minStationDist = d;
   }
 
-  if (isRiverBridgeAt(route, s)) return 9.5;
+  if (isRiverBridgeAt(route, s)) return 8.2;
 
-  // Within 1.5km of major stations -> elevated viaduct; smoothly ramps down to ground-level embankment in rural sections
-  const cityElevated = 1.0 - smoothstep01((minStationDist - 1200) / 700);
-  const ruralViaductWave = smoothstep01((Math.sin(s * 0.00055) - 0.1) * 2.5);
-  const elevFactor = Math.max(cityElevated, ruralViaductWave);
+  // Smooth river bridge approach ramps (500m before/after river bridges)
+  const bridgeRamp =
+    isRiverBridgeAt(route, s - 380) || isRiverBridgeAt(route, s + 380) ? 0.6 : 0;
 
-  return 0.5 + elevFactor * 8.0;
+  // Short elevated station approach (within 550m of major stations, then smoothly descends to ground!)
+  const cityElevated = 1.0 - smoothstep01((minStationDist - 420) / 520);
+  // Occasional brief elevated overpass in countryside (~15% of rural stretch)
+  const overpassWave = smoothstep01((Math.sin(s * 0.00048) - 0.68) * 3.8);
+  const elevFactor = Math.max(cityElevated * 0.72, overpassWave * 0.75, bridgeRamp);
+
+  return 0.32 + elevFactor * 7.2;
 }
 
 export function getTrackPoint(route: RouteDef, s: number): TrackPoint {

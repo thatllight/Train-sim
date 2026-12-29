@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Lightbulb,
   LogOut,
+  Music,
   RotateCcw,
   Star,
   Volume2,
@@ -24,6 +25,7 @@ interface HudOverlayProps {
   onToggleHeadlights: () => void;
   onToggleWipers: () => void;
   onToggleMute: () => void;
+  onToggleLofi: () => void;
   onHorn: () => void;
   onRestart: () => void;
   onExitMenu: () => void;
@@ -60,6 +62,7 @@ export function HudOverlay({
   onToggleHeadlights,
   onToggleWipers,
   onToggleMute,
+  onToggleLofi,
   onHorn,
   onRestart,
   onExitMenu,
@@ -325,6 +328,16 @@ export function HudOverlay({
             <button id="btn-horn" type="button" className="hud-btn" onClick={onHorn}>
               <Bell size={14} />
               <span>Horn (H)</span>
+            </button>
+            <button
+              id="btn-lofi"
+              type="button"
+              className={`hud-btn ${hud.lofiEnabled && !hud.soundMuted ? 'active' : ''}`}
+              onClick={onToggleLofi}
+              title="Lo-Fi Musik an/aus (M)"
+            >
+              <Music size={14} />
+              <span>Lo-Fi (M)</span>
             </button>
             <button id="btn-mute" type="button" className="hud-btn" onClick={onToggleMute}>
               {hud.soundMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}

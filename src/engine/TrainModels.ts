@@ -153,9 +153,21 @@ function createShinkansenNoseGeometry(
       const b = a + 1;
       const c = (r + 1) * stride + s;
       const d = c + 1;
-      indices.push(a, b, d);
-      indices.push(a, d, c);
+      // Outward-facing CCW winding when looking from outside the nose toward the center axis
+      indices.push(a, d, b);
+      indices.push(a, c, d);
     }
+  }
+
+  // Solid front tip cap so the nose tip has zero opening
+  const tipCenterIdx = positions.length / 3;
+  const tipBot = 0.34;
+  const tipTop = Math.max(0.28, bodyH * (1 - (0.055 + 0.72)));
+  positions.push(0, (tipBot + tipTop) * 0.5, -noseLength - 0.04);
+  uvs.push(0.5, 1.0);
+  const lastRingStart = rings * stride;
+  for (let s = 0; s < segs; s++) {
+    indices.push(lastRingStart + s, tipCenterIdx, lastRingStart + s + 1);
   }
 
   const geo = new THREE.BufferGeometry();
