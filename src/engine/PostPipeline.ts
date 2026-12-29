@@ -109,10 +109,10 @@ const AtmosphericMotionShader = {
       }
 
       // ---- 4. Screen-Space Ambient Occlusion (SSAO) darkening corners & wheel arches ----
-      if (rawDepth < 0.9992 && dist < 140.0) {
+      if (rawDepth < 0.9985 && dist < 85.0) {
         float ao = 0.0;
         vec2 texel = 1.0 / uResolution;
-        float radiusPx = clamp(240.0 / max(dist, 2.5), 4.0, 20.0);
+        float radiusPx = clamp(120.0 / max(dist, 3.0), 3.0, 10.0);
 
         const float golden = 2.39996323;
         for (int i = 0; i < 8; i++) {
@@ -120,45 +120,54 @@ const AtmosphericMotionShader = {
           float angle = fi * golden;
           float r = (fi + 1.0) / 8.0 * radiusPx;
           vec2 offset = vec2(cos(angle), sin(angle)) * r * texel;
-          float sampleZ = getViewZ(clamp(vUv + offset, 0.0, 1.0));
-          float diff = viewZ - sampleZ;
-          float rangeCheck = smoothstep(0.0, 1.0, 2.2 / max(abs(diff), 0.001));
-          ao += step(0.08, -diff) * rangeCheck;
+          vec2 suv = clamp(vUv + offset, 0.0, 1.0);
+          float sampleRaw = texture2D(tDepth, suv).x;
+          // Never let sky pixels create a dark halo around silhouettes!
+          if (sampleRaw < 0.9985) {
+            float sampleZ = perspectiveDepthToViewZ(sampleRaw, uCameraNear, uCameraFar);
+            float diff = sampleZ - viewZ; // positive if sample is closer to camera
+            float rangeCheck = smoothstep(0.0, 1.0, 1.1 / max(abs(diff), 0.001));
+            ao += step(0.06, diff) * rangeCheck;
+          }
         }
-        float aoFactor = 1.0 - (ao / 8.0) * 0.38;
-        baseColor *= clamp(aoFactor, 0.62, 1.0);
+        float aoFactor = 1.0 - (ao / 8.0) * 0.34;
+        baseColor *= clamp(aoFactor, 0.66, 1.0);
       }
 
-      // ---- 9. Volumetric Height Fog (thicker near ground, sun-tinted) + Sun Light Rays ----
-      if (uFogEnabled > 0.5 && rawDepth < 0.9998) {
-        vec3 worldPos = reconstructWorldPos(vUv, rawDepth);
-        vec3 camPos = (uCameraWorldMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-        vec3 viewDir = normalize(worldPos - camPos);
+      // ---- 9. Volumetric Height Fog (subtle low-ground mist, sun-tinted, zero hard horizon line) ----
+      if (uFogEnabled > 0.5) {
+        float geoMask = 1.0 - smoothstep(0.9982, 0.9997, rawDepth);
+        if (geoMask > 0.001) {
+          vec3 worldPos = reconstructWorldPos(vUv, rawDepth);
+          vec3 camPos = (uCameraWorldMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+          vec3 viewDir = normalize(worldPos - camPos);
 
-        float heightFactor = exp(-max(worldPos.y, 0.0) * 0.06);
-        float distFactor = 1.0 - exp(-dist * 0.0018 * (0.3 + 1.35 * heightFactor));
-        float fogAmount = clamp(distFactor * 0.65, 0.0, 0.8);
+          // Gentle low-lying ground mist (thickest near y=0..6, clear up high)
+          float heightFactor = exp(-max(worldPos.y, 0.0) * 0.085);
+          float distFactor = 1.0 - exp(-max(0.0, dist - 25.0) * 0.00075 * (0.25 + 1.35 * heightFactor));
+          float fogAmount = clamp(distFactor * 0.55, 0.0, 0.62) * geoMask;
 
-        float sunAlign = max(dot(viewDir, normalize(uSunDirWorld)), 0.0);
-        vec3 scatteredFog = mix(uFogColor, uSunTint, pow(sunAlign, 4.0) * 0.6);
+          float sunAlign = max(dot(viewDir, normalize(uSunDirWorld)), 0.0);
+          vec3 scatteredFog = mix(uFogColor, uSunTint, pow(sunAlign, 4.0) * 0.55);
 
-        baseColor = mix(baseColor, scatteredFog, fogAmount);
+          baseColor = mix(baseColor, scatteredFog, fogAmount);
+        }
       }
 
-      // Volumetric Sun Light Rays (God Rays) radiating from 14° sun
+      // Subtle Volumetric Sun Light Rays (God Rays) radiating from 14° sun
       if (uFogEnabled > 0.5 && uSunVisible > 0.5) {
-        vec2 deltaUv = (vUv - uSunScreenPos) * 0.14;
+        vec2 deltaUv = (vUv - uSunScreenPos) * 0.12;
         vec2 sampleUv = vUv;
         float rays = 0.0;
-        float weight = 0.22;
+        float weight = 0.18;
         for (int i = 0; i < 6; i++) {
           sampleUv -= deltaUv;
           float d = texture2D(tDepth, clamp(sampleUv, 0.0, 1.0)).x;
-          rays += smoothstep(0.995, 0.9999, d) * weight;
-          weight *= 0.82;
+          rays += smoothstep(0.996, 0.9999, d) * weight;
+          weight *= 0.8;
         }
-        float sunProximity = exp(-length((vUv - uSunScreenPos) * vec2(1.4, 1.0)) * 2.4);
-        baseColor += uSunTint * rays * sunProximity * 0.24;
+        float sunProximity = exp(-length((vUv - uSunScreenPos) * vec2(1.5, 1.1)) * 2.8);
+        baseColor += uSunTint * rays * sunProximity * 0.16;
       }
 
       gl_FragColor = vec4(baseColor, 1.0);
@@ -213,12 +222,12 @@ export class PostPipeline {
     this.atmPass.uniforms.uResolution.value.set(width, height);
     this.composer.addPass(this.atmPass);
 
-    // Pass 2: Selective Emissive Bloom (11) — threshold 1.85 so ONLY true HDR emissives (sparks, lights, neon, sun) bloom!
+    // Pass 2: Selective Emissive Bloom (11) — high threshold 2.2 so ONLY true HDR emissives bloom!
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
-      0.38,
-      0.38,
-      1.85
+      0.32,
+      0.35,
+      2.2
     );
     this.composer.addPass(this.bloomPass);
 

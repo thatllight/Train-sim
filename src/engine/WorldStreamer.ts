@@ -195,28 +195,28 @@ export class WorldStreamer {
       roughness: 0.88,
     });
     this.railMat = new THREE.MeshStandardMaterial({
-      color: '#C2CCD6',
-      metalness: 0.9,
-      roughness: 0.18,
+      color: '#9BA5B0',
+      metalness: 0.72,
+      roughness: 0.42,
     });
     this.concreteMat = new THREE.MeshStandardMaterial({
       map: this.concretePbr.map,
       normalMap: this.concretePbr.normalMap,
-      normalScale: new THREE.Vector2(1.1, 1.1),
+      normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: this.concretePbr.roughnessMap,
       roughness: 1.0, // Driven directly by roughnessMap (0.85 dry -> 0.2 wet -> 0.03 puddle)
     });
     this.ballastMat = new THREE.MeshStandardMaterial({
       map: this.asphaltPbr.map,
       normalMap: this.asphaltPbr.normalMap,
-      normalScale: new THREE.Vector2(1.4, 1.4),
+      normalScale: new THREE.Vector2(1.0, 1.0),
       roughnessMap: this.asphaltPbr.roughnessMap,
       roughness: 1.0,
     });
     this.urbanRoadMat = new THREE.MeshStandardMaterial({
       map: this.asphaltPbr.map,
       normalMap: this.asphaltPbr.normalMap,
-      normalScale: new THREE.Vector2(1.3, 1.3),
+      normalScale: new THREE.Vector2(0.95, 0.95),
       roughnessMap: this.asphaltPbr.roughnessMap,
       roughness: 1.0,
       metalness: 0.08,
@@ -229,7 +229,7 @@ export class WorldStreamer {
     this.buildingMat = new THREE.MeshStandardMaterial({
       map: this.windowTex,
       normalMap: this.concretePbr.normalMap,
-      normalScale: new THREE.Vector2(0.45, 0.45),
+      normalScale: new THREE.Vector2(0.35, 0.35),
       emissive: timeOfDay === 'night' ? '#FFE4A8' : timeOfDay === 'sunset' ? '#FFCC8A' : '#000000',
       emissiveMap: this.windowTex,
       emissiveIntensity: timeOfDay === 'night' ? 1.45 : timeOfDay === 'sunset' ? 0.35 : 0,
@@ -247,7 +247,7 @@ export class WorldStreamer {
     this.tunnelWallMat = new THREE.MeshStandardMaterial({
       map: this.tilePbr.map,
       normalMap: this.tilePbr.normalMap,
-      normalScale: new THREE.Vector2(1.25, 1.25),
+      normalScale: new THREE.Vector2(1.1, 1.1),
       roughnessMap: this.tilePbr.roughnessMap,
       roughness: 1.0,
       metalness: 0.12,
@@ -268,23 +268,23 @@ export class WorldStreamer {
     this.grassMat = new THREE.MeshStandardMaterial({
       map: this.grassPbr.map,
       normalMap: this.grassPbr.normalMap,
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      normalScale: new THREE.Vector2(0.18, 0.18),
       roughnessMap: this.grassPbr.roughnessMap,
       roughness: 1.0,
     });
     this.riceFieldMat = new THREE.MeshStandardMaterial({
       map: this.ricePbr.map,
       normalMap: this.ricePbr.normalMap,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      roughness: 0.35, // Glossy water-filled rice paddies catch sun glint!
-      metalness: 0.12,
+      normalScale: new THREE.Vector2(0.16, 0.16),
+      roughness: 0.65,
+      metalness: 0.06,
     });
     this.waterMat = new THREE.MeshStandardMaterial({
       color: timeOfDay === 'night' ? '#0C1F38' : timeOfDay === 'sunset' ? '#A46F5A' : '#2C6FA8',
       normalMap: this.grassPbr.normalMap,
-      normalScale: new THREE.Vector2(0.35, 0.35),
-      roughness: 0.08,
-      metalness: 0.55,
+      normalScale: new THREE.Vector2(0.2, 0.2),
+      roughness: 0.14,
+      metalness: 0.45,
     });
     this.trussMat = new THREE.MeshStandardMaterial({
       color: '#C23B2B',
@@ -292,27 +292,77 @@ export class WorldStreamer {
       metalness: 0.48,
     });
 
-    // 8. Planar Reflection (mirrors camera below the trackbed/road, masked & softened by roughness!)
+    // 8. Planar Reflection masked by puddle roughness (only wet puddles reflect, never a solid blue slab!)
     this.initPlanarReflector();
 
     this.update(0);
   }
 
   private initPlanarReflector(): void {
-    // Subtle translucent puddle reflector gliding along the trackbed / wet deck
-    const reflGeo = new THREE.PlaneGeometry(10.6, 180);
+    const reflGeo = new THREE.PlaneGeometry(10.4, 160);
+    const maxAlpha = this.timeOfDay === 'night' ? 0.42 : this.timeOfDay === 'sunset' ? 0.28 : 0.18;
+
+    // Custom roughness-masked & slightly blurred planar reflection shader
+    const puddleShader = {
+      name: 'PuddleReflectorShader',
+      uniforms: {
+        color: { value: null },
+        tDiffuse: { value: null },
+        textureMatrix: { value: null },
+        tRoughness: { value: this.asphaltPbr.roughnessMap },
+        uMaxAlpha: { value: maxAlpha },
+      },
+      vertexShader: /* glsl */ `
+        uniform mat4 textureMatrix;
+        varying vec4 vUv;
+        varying vec2 vWorldUv;
+        void main() {
+          vUv = textureMatrix * vec4( position, 1.0 );
+          vWorldUv = uv * vec2( 2.0, 22.0 );
+          gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 color;
+        uniform sampler2D tDiffuse;
+        uniform sampler2D tRoughness;
+        uniform float uMaxAlpha;
+        varying vec4 vUv;
+        varying vec2 vWorldUv;
+
+        void main() {
+          float rough = texture2D( tRoughness, vWorldUv ).r;
+          // Only damp/puddle areas (rough < 0.45) show planar reflection; dry concrete stays matte
+          float wetness = 1.0 - smoothstep( 0.04, 0.45, rough );
+          if ( wetness < 0.02 ) discard;
+
+          // Blur the planar reflection proportionally to surface roughness
+          vec2 projUv = vUv.xy / vUv.w;
+          float blur = rough * 0.012;
+          vec3 refl = texture2D( tDiffuse, projUv ).rgb * 0.4;
+          refl += texture2D( tDiffuse, projUv + vec2( blur, 0.0 ) ).rgb * 0.15;
+          refl += texture2D( tDiffuse, projUv - vec2( blur, 0.0 ) ).rgb * 0.15;
+          refl += texture2D( tDiffuse, projUv + vec2( 0.0, blur ) ).rgb * 0.15;
+          refl += texture2D( tDiffuse, projUv - vec2( 0.0, blur ) ).rgb * 0.15;
+
+          // Clamp HDR reflection so the reflected sun never causes nuclear bloom on the tracks
+          refl = min( refl * color, vec3( 0.95 ) );
+          gl_FragColor = vec4( refl, wetness * uMaxAlpha );
+        }
+      `,
+    };
+
     const reflector = new Reflector(reflGeo, {
       clipBias: 0.004,
       textureWidth: 512,
       textureHeight: 512,
-      color: this.timeOfDay === 'night' ? 0x6f84a8 : this.timeOfDay === 'sunset' ? 0x9c8276 : 0x778899,
+      color: this.timeOfDay === 'night' ? 0x6f84a8 : 0x8a95a2,
+      shader: puddleShader,
     });
     reflector.rotation.x = -Math.PI / 2;
 
-    // Make the reflector semi-transparent so the cracked normal-mapped asphalt & puddles show through
     const mat = reflector.material as THREE.ShaderMaterial;
     mat.transparent = true;
-    mat.opacity = this.timeOfDay === 'night' ? 0.28 : this.timeOfDay === 'sunset' ? 0.16 : 0.09;
     mat.depthWrite = false;
 
     this.planarReflector = reflector;

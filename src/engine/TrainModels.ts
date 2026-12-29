@@ -374,24 +374,26 @@ export function buildTrainConsist(
     }
 
     // Side livery stripes, door seams & recessed physical glass windows
+    // Note: ExtrudeGeometry bevelSize=0.06 expands exterior wall to W/2 + 0.06
+    const outerX = W / 2 + 0.065;
     for (const side of [-1, 1]) {
       const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(0.05, spec.noseStyle === 'shinkansen' ? 0.26 : 0.34, mainLen * 0.98),
+        new THREE.BoxGeometry(0.04, spec.noseStyle === 'shinkansen' ? 0.28 : 0.36, mainLen * 0.99),
         accentMat
       );
       stripe.position.set(
-        side * (W / 2 + 0.03),
-        spec.noseStyle === 'shinkansen' ? 1.78 : 1.48,
+        side * (outerX + 0.01),
+        spec.noseStyle === 'shinkansen' ? 1.82 : 1.5,
         mainBody.position.z
       );
       car.add(stripe);
 
       if (spec.noseStyle === 'shinkansen') {
         const thinStripe = new THREE.Mesh(
-          new THREE.BoxGeometry(0.05, 0.1, mainLen * 0.98),
+          new THREE.BoxGeometry(0.04, 0.11, mainLen * 0.99),
           accentMat
         );
-        thinStripe.position.set(side * (W / 2 + 0.03), 1.44, mainBody.position.z);
+        thinStripe.position.set(side * (outerX + 0.01), 1.46, mainBody.position.z);
         car.add(thinStripe);
       }
 
@@ -400,21 +402,21 @@ export function buildTrainConsist(
       const winSpan = mainLen * 0.84;
       const winStep = winSpan / winCount;
       const winW = winStep * 0.64;
-      const winH = spec.noseStyle === 'shinkansen' ? 0.64 : 0.94;
+      const winH = spec.noseStyle === 'shinkansen' ? 0.66 : 0.94;
       for (let w = 0; w < winCount; w++) {
         const wz = mainBody.position.z - winSpan / 2 + winStep * (w + 0.5);
         const frame = new THREE.Mesh(
-          new THREE.BoxGeometry(0.06, winH + 0.09, winW + 0.09),
+          new THREE.BoxGeometry(0.04, winH + 0.09, winW + 0.09),
           bogieMat
         );
-        frame.position.set(side * (W / 2 + 0.015), 2.42, wz);
+        frame.position.set(side * (outerX + 0.005), 2.46, wz);
         car.add(frame);
 
         const winMesh = new THREE.Mesh(
-          new THREE.BoxGeometry(0.07, winH, winW),
+          new THREE.BoxGeometry(0.05, winH, winW),
           windowMat
         );
-        winMesh.position.set(side * (W / 2 + 0.02), 2.42, wz);
+        winMesh.position.set(side * (outerX + 0.018), 2.46, wz);
         car.add(winMesh);
       }
     }
