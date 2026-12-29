@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
-import { getTrackPoint, isRiverBridgeAt } from '../sim/trackMath';
+import { getTrackPoint, isRiverBridgeAt, isRuralSectionAt } from '../sim/trackMath';
 import type { DriveMode, RouteDef, StationDef, StationPhase, TimeOfDay } from '../types/sim';
 import { createLeafyTreeGeometries } from './ProceduralFoliage';
 import {
@@ -11,8 +11,8 @@ import {
 } from './ProceduralTextures';
 
 const CHUNK_LENGTH = 100;
-const CHUNKS_BEHIND = 2;
-const CHUNKS_AHEAD = 11;
+const CHUNKS_BEHIND = 7;  // 700m behind train -> nothing ever visibly despawns in Chase View, while staying 60 FPS!
+const CHUNKS_AHEAD = 10;  // 1.0 km ahead visibility
 
 interface AnimatedPassenger {
   mesh: THREE.Group;
@@ -178,7 +178,6 @@ export class WorldStreamer {
   private railSegGeo = new THREE.BoxGeometry(0.11, 0.16, 5.25);
   private mastPoleGeo = new THREE.BoxGeometry(0.24, 6.4, 0.24);
   private mastBeamGeo = new THREE.BoxGeometry(9.6, 0.22, 0.22);
-  private pillarGeo = new THREE.BoxGeometry(1.5, 11.5, 1.5);
   private treeTrunkGeo: THREE.BufferGeometry;
   private treeLeavesGeo: THREE.BufferGeometry;
   private buildingGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -593,7 +592,9 @@ export class WorldStreamer {
       this.buildSubwayTunnel(group, startS, dummy);
     } else {
       this.buildOverheadMastsAndPillars(group, startS, dummy);
-      if (this.route.environment === 'urban') {
+      if (this.route.environment === 'coastal') {
+        this.buildCoastalEnoshimaScenery(group, startS, rand, dummy);
+      } else if (this.route.environment === 'urban') {
         this.buildDenseUrbanScenery(group, startS, rand, dummy);
       } else {
         this.buildShinkansenScenery(group, startS, rand, dummy);
@@ -619,7 +620,7 @@ export class WorldStreamer {
    * - Automatically opens up around station caverns so tunnel walls never cut through platforms!
    */
   private buildSubwayTunnel(group: THREE.Group, startS: number, dummy: THREE.Object3D): void {
-    const segs = 25; // every 4 meters -> silky smooth curves!
+    const segs = 25;
     const step = CHUNK_LENGTH / segs;
 
     const validS: number[] = [];
@@ -648,7 +649,6 @@ export class WorldStreamer {
         const rightX = -pt.dz;
         const rightZ = pt.dx;
 
-        // Left & Right overlapping curved tunnel walls
         for (const sideOffset of [-3.4, 7.8]) {
           dummy.position.set(pt.x + rightX * sideOffset, pt.y + 2.5, pt.z + rightZ * sideOffset);
           dummy.rotation.set(0, -pt.heading, 0);
@@ -657,12 +657,10 @@ export class WorldStreamer {
           walls.setMatrixAt(wi++, dummy.matrix);
         }
 
-        // Overlapping tunnel ceiling
         dummy.position.set(pt.x + rightX * 2.2, pt.y + 4.95, pt.z + rightZ * 2.2);
         dummy.updateMatrix();
         ceiling.setMatrixAt(i, dummy.matrix);
 
-        // Structural concrete ceiling rib
         dummy.position.set(pt.x + rightX * 2.2, pt.y + 4.68, pt.z + rightZ * 2.2);
         dummy.updateMatrix();
         ribs.setMatrixAt(i, dummy.matrix);
@@ -680,7 +678,6 @@ export class WorldStreamer {
       group.add(walls, ceiling, ribs, lights);
     }
 
-    // Trackside subway signal lamp every 200m
     if (Math.abs(Math.floor(startS / 100)) % 2 === 1 && !this.isInsideAnyStation(startS + 40)) {
       const pt = getTrackPoint(this.route, startS + 40);
       const rightX = -pt.dz;
@@ -712,14 +709,12 @@ export class WorldStreamer {
     const mastCount = 3;
     const poles = new THREE.InstancedMesh(this.mastPoleGeo, this.mastMat, mastCount * 2);
     const beams = new THREE.InstancedMesh(this.mastBeamGeo, this.mastMat, mastCount);
-    const pillars = new THREE.InstancedMesh(this.pillarGeo, this.concreteMat, mastCount * 2);
     poles.castShadow = true;
     beams.castShadow = true;
-    pillars.castShadow = true;
-    pillars.receiveShadow = true;
+
+    const pillarTransforms: Array<{ x: number; y: number; z: number; h: number; heading: number }> = [];
 
     let pi = 0;
-    let pli = 0;
     for (let i = 0; i < mastCount; i++) {
       const s = startS + (i + 0.5) * (CHUNK_LENGTH / mastCount);
       const pt = getTrackPoint(this.route, s);
@@ -733,19 +728,166 @@ export class WorldStreamer {
         dummy.updateMatrix();
         poles.setMatrixAt(pi++, dummy.matrix);
 
-        dummy.position.set(pt.x + rightX * sideOffset * 0.72, pt.y - 6.1, pt.z + rightZ * sideOffset * 0.72);
-        dummy.updateMatrix();
-        pillars.setMatrixAt(pli++, dummy.matrix);
+        // Only place concrete viaduct pillars when elevated above ground level!
+        if (pt.y > 1.6) {
+          pillarTransforms.push({
+            x: pt.x + rightX * sideOffset * 0.72,
+            y: (pt.y - 0.5) * 0.5,
+            z: pt.z + rightZ * sideOffset * 0.72,
+            h: Math.max(0.5, pt.y - 0.4),
+            heading: pt.heading,
+          });
+        }
       }
 
       dummy.position.set(pt.x + rightX * 2.2, pt.y + 6.1, pt.z + rightZ * 2.2);
+      dummy.rotation.set(0, -pt.heading, 0);
+      dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       beams.setMatrixAt(i, dummy.matrix);
     }
+
     poles.instanceMatrix.needsUpdate = true;
     beams.instanceMatrix.needsUpdate = true;
-    pillars.instanceMatrix.needsUpdate = true;
-    group.add(poles, beams, pillars);
+    group.add(poles, beams);
+
+    if (pillarTransforms.length > 0) {
+      const unitPillarGeo = new THREE.BoxGeometry(1.5, 1.0, 1.5);
+      const pillars = new THREE.InstancedMesh(unitPillarGeo, this.concreteMat, pillarTransforms.length);
+      pillars.castShadow = true;
+      pillars.receiveShadow = true;
+      for (let i = 0; i < pillarTransforms.length; i++) {
+        const p = pillarTransforms[i];
+        dummy.position.set(p.x, p.y, p.z);
+        dummy.rotation.set(0, -p.heading, 0);
+        dummy.scale.set(1, p.h, 1);
+        dummy.updateMatrix();
+        pillars.setMatrixAt(i, dummy.matrix);
+      }
+      pillars.instanceMatrix.needsUpdate = true;
+      group.add(pillars);
+    }
+  }
+
+  /**
+   * Iconic Enoshima Line (Enoden) ground-level coastal scenery:
+   * - Sparkling blue Sagami Bay / Pacific Ocean along the coast
+   * - Sandy beach strip & coastal seawall promenade
+   * - Cozy Kamakura houses, seaside pines/sakura & Japanese Fumikiri level crossings!
+   */
+  private buildCoastalEnoshimaScenery(
+    group: THREE.Group,
+    startS: number,
+    rand: () => number,
+    dummy: THREE.Object3D
+  ): void {
+    const midPt = getTrackPoint(this.route, startS + CHUNK_LENGTH * 0.5);
+    const rightX = -midPt.dz;
+    const rightZ = midPt.dx;
+
+    // Sparkling Sagami Bay ocean water on the left (south/ocean) side of the coastal track
+    const ocean = new THREE.Mesh(
+      new THREE.PlaneGeometry(340, CHUNK_LENGTH + 14),
+      this.waterMat
+    );
+    ocean.rotation.set(-Math.PI / 2, 0, -midPt.heading);
+    ocean.position.set(midPt.x - rightX * 195, 0.04, midPt.z - rightZ * 195);
+    group.add(ocean);
+
+    // Golden coastal sandy beach strip between seawall and ocean
+    const beach = new THREE.Mesh(
+      new THREE.PlaneGeometry(24, CHUNK_LENGTH + 10),
+      new THREE.MeshStandardMaterial({
+        color: this.timeOfDay === 'night' ? '#4C463B' : '#DFCFA8',
+        roughness: 0.92,
+      })
+    );
+    beach.rotation.set(-Math.PI / 2, 0, -midPt.heading);
+    beach.position.set(midPt.x - rightX * 18, 0.06, midPt.z - rightZ * 18);
+    beach.receiveShadow = true;
+    group.add(beach);
+
+    // Japanese coastal residential houses & cafés on the inland (right) side
+    const houseCount = 20;
+    const houses = new THREE.InstancedMesh(this.buildingGeo, this.buildingAltMat, houseCount);
+    houses.castShadow = true;
+    houses.receiveShadow = true;
+    for (let i = 0; i < houseCount; i++) {
+      const s = startS + rand() * CHUNK_LENGTH;
+      const pt = getTrackPoint(this.route, s);
+      const rx = -pt.dz;
+      const rz = pt.dx;
+      const lateral = 13 + rand() * 95;
+      const w = 6 + rand() * 7;
+      const d = 6 + rand() * 7;
+      const h = 5 + rand() * 9;
+
+      dummy.position.set(pt.x + rx * lateral, h / 2, pt.z + rz * lateral);
+      dummy.rotation.set(0, -pt.heading, 0);
+      dummy.scale.set(w, h, d);
+      dummy.updateMatrix();
+      houses.setMatrixAt(i, dummy.matrix);
+    }
+    houses.instanceMatrix.needsUpdate = true;
+    group.add(houses);
+
+    // Branching leafy coastal pines & sakura trees
+    const treeCount = 16;
+    const trunks = new THREE.InstancedMesh(this.treeTrunkGeo, this.trunkMat, treeCount);
+    const leaves = new THREE.InstancedMesh(
+      this.treeLeavesGeo,
+      Math.abs(Math.floor(startS / 100)) % 3 === 0 ? this.sakuraMat : this.greenTreeMat,
+      treeCount
+    );
+    leaves.castShadow = true;
+    for (let i = 0; i < treeCount; i++) {
+      const s = startS + rand() * CHUNK_LENGTH;
+      const pt = getTrackPoint(this.route, s);
+      const rx = -pt.dz;
+      const rz = pt.dx;
+      const lateral = i % 4 === 0 ? -(8.5 + rand() * 4) : 11 + rand() * 70;
+      const sc = 0.8 + rand() * 0.55;
+
+      dummy.position.set(pt.x + rx * lateral, 0, pt.z + rz * lateral);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      trunks.setMatrixAt(i, dummy.matrix);
+      leaves.setMatrixAt(i, dummy.matrix);
+    }
+    trunks.instanceMatrix.needsUpdate = true;
+    leaves.instanceMatrix.needsUpdate = true;
+    group.add(trunks, leaves);
+
+    // Iconic Kamakurakokomae-style yellow/black Fumikiri level crossing every 200m!
+    if (Math.abs(Math.floor(startS / 100)) % 2 === 1 && !this.isInsideAnyStation(startS + 50)) {
+      const pt = getTrackPoint(this.route, startS + 50);
+      const rx = -pt.dz;
+      const rz = pt.dx;
+      const cross = new THREE.Group();
+      cross.position.set(pt.x + rx * 2.2, pt.y, pt.z + rz * 2.2);
+      cross.rotation.y = -pt.heading;
+
+      const roadStrip = new THREE.Mesh(
+        new THREE.BoxGeometry(24, 0.14, 5.2),
+        this.ballastMat
+      );
+      roadStrip.position.y = 0.05;
+      cross.add(roadStrip);
+
+      const postMat = new THREE.MeshStandardMaterial({ color: '#FACC15', roughness: 0.5 });
+      const redLampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.25, 0.2), toneMapped: false });
+      for (const side of [-4.6, 5.8]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.2, 0.18), postMat);
+        post.position.set(side, 1.6, 2.8);
+        cross.add(post);
+
+        const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.16, 10), redLampMat);
+        lamp.position.set(side, 2.5, 2.95);
+        cross.add(lamp);
+      }
+      group.add(cross);
+    }
   }
 
   /**
@@ -925,7 +1067,102 @@ export class WorldStreamer {
       return;
     }
 
-    // Dense two-tier Japanese towns & suburbs extending 210m out (zero barren edge void!)
+    const isRural = isRuralSectionAt(this.route, startS + 50);
+
+    if (isRural) {
+      const rx = -midPt.dz;
+      const rz = midPt.dx;
+      const chunkNum = Math.abs(Math.floor(startS / 100));
+
+      // Shimmering Japanese Lakes & Ponds (Seen) on alternating rural chunks!
+      if (chunkNum % 3 === 0) {
+        const lakeSide = chunkNum % 6 === 0 ? -1 : 1;
+        const lakeGeo = new THREE.CircleGeometry(78, 28);
+        const lake = new THREE.Mesh(lakeGeo, this.waterMat);
+        lake.rotation.x = -Math.PI / 2;
+        lake.scale.set(1.35, 0.85, 1);
+        lake.position.set(midPt.x + rx * lakeSide * 98, 0.08, midPt.z + rz * lakeSide * 98);
+        group.add(lake);
+      }
+
+      // Terraced Green Rice Paddies (Reisfelder) with raised earth bunds (Aze)
+      const paddyMat = new THREE.MeshStandardMaterial({
+        map: this.ricePbr.map,
+        color: this.timeOfDay === 'night' ? '#253D2A' : this.timeOfDay === 'sunset' ? '#7E9147' : '#79B34C',
+        roughness: 0.42, // Slight water-filled paddy sheen
+        metalness: 0.1,
+      });
+      const bundMat = new THREE.MeshStandardMaterial({ color: '#5A6D43', roughness: 0.92 });
+
+      for (const side of [-1, 1]) {
+        // Don't overlap the lake if this side has a lake
+        if (chunkNum % 3 === 0 && ((chunkNum % 6 === 0 && side === -1) || (chunkNum % 6 !== 0 && side === 1))) {
+          continue;
+        }
+        const paddy = new THREE.Mesh(new THREE.PlaneGeometry(115, CHUNK_LENGTH * 0.9), paddyMat);
+        paddy.rotation.set(-Math.PI / 2, 0, -midPt.heading);
+        paddy.position.set(midPt.x + rx * side * 78, 0.05, midPt.z + rz * side * 78);
+        paddy.receiveShadow = true;
+        group.add(paddy);
+
+        // Raised paddy divider ridge
+        const bund = new THREE.Mesh(new THREE.BoxGeometry(115, 0.25, 1.4), bundMat);
+        bund.position.set(midPt.x + rx * side * 78, 0.12, midPt.z + rz * side * 78);
+        bund.rotation.y = -midPt.heading;
+        group.add(bund);
+      }
+
+      // Sparse traditional rural Japanese farmhouses
+      const farmCount = 6;
+      const farms = new THREE.InstancedMesh(this.buildingGeo, this.buildingAltMat, farmCount);
+      farms.castShadow = true;
+      farms.receiveShadow = true;
+      for (let i = 0; i < farmCount; i++) {
+        const s = startS + rand() * CHUNK_LENGTH;
+        const pt = getTrackPoint(this.route, s);
+        const rrx = -pt.dz;
+        const rrz = pt.dx;
+        const side = i % 2 === 0 ? -1 : 1;
+        const lateral = side * (26 + rand() * 140);
+        dummy.position.set(pt.x + rrx * lateral, 3.2, pt.z + rrz * lateral);
+        dummy.rotation.set(0, -pt.heading, 0);
+        dummy.scale.set(8 + rand() * 4, 6.4, 7 + rand() * 4);
+        dummy.updateMatrix();
+        farms.setMatrixAt(i, dummy.matrix);
+      }
+      farms.instanceMatrix.needsUpdate = true;
+      group.add(farms);
+
+      // Abundant branching leafy forests & sakura clusters along lakeshores & hillsides
+      const treeCount = 34;
+      const trunks = new THREE.InstancedMesh(this.treeTrunkGeo, this.trunkMat, treeCount);
+      const leaves = new THREE.InstancedMesh(
+        this.treeLeavesGeo,
+        chunkNum % 4 === 1 ? this.sakuraMat : this.greenTreeMat,
+        treeCount
+      );
+      leaves.castShadow = true;
+      for (let i = 0; i < treeCount; i++) {
+        const s = startS + rand() * CHUNK_LENGTH;
+        const pt = getTrackPoint(this.route, s);
+        const rrx = -pt.dz;
+        const rrz = pt.dx;
+        const lateral = (i % 2 === 0 ? -1 : 1) * (14 + rand() * 165);
+        const sc = 0.95 + rand() * 0.9;
+        dummy.position.set(pt.x + rrx * lateral, 0, pt.z + rrz * lateral);
+        dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+        dummy.scale.set(sc, sc, sc);
+        dummy.updateMatrix();
+        trunks.setMatrixAt(i, dummy.matrix);
+        leaves.setMatrixAt(i, dummy.matrix);
+      }
+      trunks.instanceMatrix.needsUpdate = true;
+      leaves.instanceMatrix.needsUpdate = true;
+      group.add(trunks, leaves);
+      return;
+    }
+
+    // Urban / Station Approach: Dense two-tier Japanese towns & suburbs extending 210m out
     const nearCount = 18;
     const farCount = 18;
     const nearHouses = new THREE.InstancedMesh(this.buildingGeo, this.buildingMat, nearCount);
@@ -973,8 +1210,7 @@ export class WorldStreamer {
     farHouses.instanceMatrix.needsUpdate = true;
     group.add(nearHouses, farHouses);
 
-    // Rich branching leafy trees (mix of lush green & Sakura groves)
-    const treeCount = 26;
+    const treeCount = 22;
     const trunks = new THREE.InstancedMesh(this.treeTrunkGeo, this.trunkMat, treeCount);
     const leaves = new THREE.InstancedMesh(
       this.treeLeavesGeo,
@@ -1098,17 +1334,99 @@ export class WorldStreamer {
       tactile.position.set(xBase - side * 2.02, 1.16, zCenter);
       stationGroup.add(tactile);
 
+      // REAL GROUNDED STATION ARCHITECTURE (never floating in mid-air!)
       if (!isSubway) {
-        const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.22, pLen * 0.92), canopyMat);
-        canopy.position.set(xBase, 4.35, zCenter);
+        if (pt.y > 1.2) {
+          // Full multi-story Japanese station building (駅舎) extending all the way from ground (y=0) to platform!
+          const underH = pt.y + 0.1;
+          const stationBase = new THREE.Mesh(
+            new THREE.BoxGeometry(16.8, underH, pLen * 0.96),
+            new THREE.MeshStandardMaterial({ color: '#BFC7D0', roughness: 0.78 })
+          );
+          stationBase.position.set(2.2, -underH * 0.5, zCenter);
+          stationBase.castShadow = true;
+          stationBase.receiveShadow = true;
+          stationGroup.add(stationBase);
+
+          // Ground-floor illuminated glass station entrance & ticket concourse on both street sides
+          const concourseGlassMat = new THREE.MeshStandardMaterial({
+            color: '#9CC7E6',
+            emissive: '#FFE8B8',
+            emissiveIntensity: this.timeOfDay === 'night' ? 1.3 : 0.35,
+            roughness: 0.2,
+            metalness: 0.35,
+          });
+          for (const sideDir of [-1, 1]) {
+            const glassHall = new THREE.Mesh(
+              new THREE.BoxGeometry(0.25, Math.min(3.8, underH * 0.7), pLen * 0.58),
+              concourseGlassMat
+            );
+            glassHall.position.set(2.2 + sideDir * 8.45, -underH + Math.min(2.0, underH * 0.38), zCenter);
+            stationGroup.add(glassHall);
+
+            // Colored JR station exterior fascia band
+            const fascia = new THREE.Mesh(
+              new THREE.BoxGeometry(0.3, 0.55, pLen * 0.96),
+              lineStripeMat
+            );
+            fascia.position.set(2.2 + sideDir * 8.48, -0.35, zCenter);
+            stationGroup.add(fascia);
+          }
+        } else {
+          // Ground-level Japanese Station House (e.g. Enoshima Line / Kamakura / ground-level urban station)
+          const houseSide = station.platformSide === 'right' ? 1 : -1;
+          const houseX = houseSide * 8.8;
+          const stationHouse = new THREE.Mesh(
+            new THREE.BoxGeometry(5.6, 4.2, Math.min(26, pLen * 0.55)),
+            new THREE.MeshStandardMaterial({ color: '#E8E0D2', roughness: 0.82 })
+          );
+          stationHouse.position.set(houseX, 2.1, zCenter);
+          stationHouse.castShadow = true;
+          stationHouse.receiveShadow = true;
+          stationGroup.add(stationHouse);
+
+          // Traditional pitched Japanese station roof
+          const pitchedRoof = new THREE.Mesh(
+            new THREE.ConeGeometry(4.6, 2.1, 4),
+            new THREE.MeshStandardMaterial({ color: '#2F3B4A', roughness: 0.65 })
+          );
+          pitchedRoof.rotation.y = Math.PI / 4;
+          pitchedRoof.scale.set(1.0, 1.0, Math.min(3.2, pLen / 18));
+          pitchedRoof.position.set(houseX, 5.15, zCenter);
+          pitchedRoof.castShadow = true;
+          stationGroup.add(pitchedRoof);
+        }
+
+        // Full station roof overhang & steel support columns along the platform
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.28, pLen * 0.94), canopyMat);
+        canopy.position.set(xBase, 4.45, zCenter);
         canopy.castShadow = true;
         stationGroup.add(canopy);
 
+        // Exterior platform backscreen wall (glass + steel) so it feels like a real Japanese station
+        const backScreen = new THREE.Mesh(
+          new THREE.BoxGeometry(0.18, 3.2, pLen * 0.94),
+          screenGlassMat
+        );
+        backScreen.position.set(xBase + side * 2.35, 2.75, zCenter);
+        stationGroup.add(backScreen);
+
+        for (let z = 6; z < pLen * 0.86; z += 16) {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.4, 0.32), doorFrameMat);
+          col.position.set(xBase + side * 1.4, 2.8, z);
+          col.castShadow = true;
+          stationGroup.add(col);
+
+          const bench = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.48, 2.6), canopyMat);
+          bench.position.set(xBase + side * 1.6, 1.38, z + 5);
+          stationGroup.add(bench);
+        }
+
         const lightStrip = new THREE.Mesh(
-          new THREE.BoxGeometry(0.35, 0.08, pLen * 0.85),
+          new THREE.BoxGeometry(0.35, 0.08, pLen * 0.88),
           this.tunnelLightMat
         );
-        lightStrip.position.set(xBase, 4.22, zCenter);
+        lightStrip.position.set(xBase, 4.28, zCenter);
         stationGroup.add(lightStrip);
       } else {
         // Subway station structural steel columns & waiting benches

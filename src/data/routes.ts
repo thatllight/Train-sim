@@ -192,9 +192,29 @@ const HOKKAIDO_RAW: RawStation[] = [
   { id: 'hd07', name: 'Sapporo', japaneseName: '札幌', code: 'HD07', lat: 43.0687, lon: 141.3508, platformSide: 'both', platformLength: 205 },
 ];
 
+// 10) Enoshima Electric Railway (Enoden — ALL 15 real coastal stations Kamakura -> Enoshima -> Fujisawa)
+const ENOSHIMA_RAW: RawStation[] = [
+  { id: 'en15', name: 'Kamakura', japaneseName: '鎌倉', code: 'EN15', lat: 35.3189, lon: 139.5504, platformSide: 'both', platformLength: 62 },
+  { id: 'en14', name: 'Wadazuka', japaneseName: '和田塚', code: 'EN14', lat: 35.3137, lon: 139.5453, platformSide: 'left', platformLength: 56 },
+  { id: 'en13', name: 'Yuigahama', japaneseName: '由比ヶ浜', code: 'EN13', lat: 35.3127, lon: 139.5416, platformSide: 'right', platformLength: 56 },
+  { id: 'en12', name: 'Hase', japaneseName: '長谷', code: 'EN12', lat: 35.3114, lon: 139.5361, platformSide: 'both', platformLength: 60 },
+  { id: 'en11', name: 'Gokurakuji', japaneseName: '極楽寺', code: 'EN11', lat: 35.3093, lon: 139.5287, platformSide: 'left', platformLength: 56 },
+  { id: 'en10', name: 'Inamuragasaki', japaneseName: '稲村ヶ崎', code: 'EN10', lat: 35.3045, lon: 139.5223, platformSide: 'both', platformLength: 58 },
+  { id: 'en09', name: 'Shichirigahama', japaneseName: '七里ヶ浜', code: 'EN09', lat: 35.3062, lon: 139.5101, platformSide: 'right', platformLength: 56 },
+  { id: 'en08', name: 'Kamakurakokomae', japaneseName: '鎌倉高校前', code: 'EN08', lat: 35.3067, lon: 139.5005, platformSide: 'right', platformLength: 58 },
+  { id: 'en07', name: 'Koshigoe', japaneseName: '腰越', code: 'EN07', lat: 35.3083, lon: 139.4932, platformSide: 'left', platformLength: 56 },
+  { id: 'en06', name: 'Enoshima', japaneseName: '江ノ島', code: 'EN06', lat: 35.3111, lon: 139.4875, platformSide: 'both', platformLength: 62 },
+  { id: 'en05', name: 'Shonankaigankoen', japaneseName: '湘南海岸公園', code: 'EN05', lat: 35.3149, lon: 139.4838, platformSide: 'left', platformLength: 56 },
+  { id: 'en04', name: 'Kugenuma', japaneseName: '鵠沼', code: 'EN04', lat: 35.3212, lon: 139.4826, platformSide: 'both', platformLength: 58 },
+  { id: 'en03', name: 'Yanagikoji', japaneseName: '柳小路', code: 'EN03', lat: 35.3274, lon: 139.4852, platformSide: 'right', platformLength: 56 },
+  { id: 'en02', name: 'Ishigami', japaneseName: '石上', code: 'EN02', lat: 35.3324, lon: 139.4858, platformSide: 'left', platformLength: 56 },
+  { id: 'en01', name: 'Fujisawa', japaneseName: '藤沢', code: 'EN01', lat: 35.3381, lon: 139.4872, platformSide: 'both', platformLength: 64 },
+];
+
 const ginzaBuilt = buildStationsWith1to1Distances(GINZA_RAW);
 const yamanoteBuilt = buildStationsWith1to1Distances(YAMANOTE_RAW);
 const chuoBuilt = buildStationsWith1to1Distances(CHUO_RAW);
+const enoshimaBuilt = buildStationsWith1to1Distances(ENOSHIMA_RAW);
 const tokaidoBuilt = buildStationsWith1to1Distances(TOKAIDO_RAW);
 const tohokuBuilt = buildStationsWith1to1Distances(TOHOKU_RAW);
 const hokurikuBuilt = buildStationsWith1to1Distances(HOKURIKU_RAW);
@@ -261,6 +281,26 @@ export const ROUTES: Record<RouteId, RouteDef> = {
     description: 'Schnellbahn-Achse mitten durch Tokyo über Ochanomizu, Shinjuku und Kichijoji bis ins grüne Takao.',
     hasMtFuji: true,
     recommendedTrain: 'chuo',
+  },
+  enoshima: {
+    id: 'enoshima',
+    name: 'Enoshima Line (Enoden)',
+    japaneseName: '江ノ島電鉄線',
+    region: 'Kamakura Küste',
+    subtitle: 'Alle 15 Stationen • Kamakura → Enoshima → Fujisawa',
+    lineColor: '#1E6B45',
+    environment: 'coastal',
+    totalLengthM: enoshimaBuilt.totalLengthM,
+    defaultLimitKmh: 50,
+    speedLimits: [
+      { startM: 0, limitKmh: 45 },
+      { startM: 3200, limitKmh: 55 },
+      { startM: 7500, limitKmh: 50 },
+    ],
+    stations: enoshimaBuilt.stations,
+    description: 'Legendäre ebenerdige Küstenbahn direkt am Meer (Kamakurakokomae & Enoshima) mit Blick auf die Sagami-Bucht und Mt. Fuji.',
+    hasMtFuji: true,
+    recommendedTrain: 'enoden',
   },
   tokaido: {
     id: 'tokaido',

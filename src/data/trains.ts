@@ -89,6 +89,28 @@ export const TRAINS: Record<TrainId, TrainSpec> = {
     description:
       'Moderner Kansai-Ringbahnzug der Osaka Loop Line mit charakteristischer orange-brauner Front.',
   },
+  enoden: {
+    id: 'enoden',
+    name: 'Enoden 300 Series',
+    japaneseName: '江ノ島電鉄 300形',
+    subtitle: 'Enoshima Line • Küstenbahn',
+    maxSpeedKmh: 60,
+    maxAccelMs2: 1.15,
+    maxBrakeMs2: 1.35,
+    emergencyBrakeMs2: 2.0,
+    dragCoeff: 0.00048,
+    carCount: 2,
+    carLength: 13.5,
+    carWidth: 2.45,
+    carHeight: 3.4,
+    primaryColor: '#1E6B45',
+    secondaryColor: '#F5EBD6',
+    accentColor: '#E5B82E',
+    noseStyle: 'metro',
+    recommendedRoute: 'enoshima',
+    description:
+      'Kultige grün-cremefarbene Küstenbahn der Enoshima Line — fährt direkt am Boden am Pazifik und Mount Fuji entlang.',
+  },
   shinkansen: {
     id: 'shinkansen',
     name: 'Shinkansen N700S',

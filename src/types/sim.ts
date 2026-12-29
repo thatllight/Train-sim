@@ -3,6 +3,7 @@ export type TrainId =
   | 'yamanote'
   | 'chuo'
   | 'osaka323'
+  | 'enoden'
   | 'shinkansen'
   | 'e5_hayabusa'
   | 'e7_kagayaki'
@@ -13,6 +14,7 @@ export type RouteId =
   | 'ginza'
   | 'yamanote'
   | 'chuo'
+  | 'enoshima'
   | 'tokaido'
   | 'tohoku'
   | 'hokuriku'
@@ -79,7 +81,7 @@ export interface RouteDef {
   region: string;
   subtitle: string;
   lineColor: string;
-  environment: 'subway' | 'urban' | 'shinkansen';
+  environment: 'subway' | 'urban' | 'shinkansen' | 'coastal';
   totalLengthM: number;
   defaultLimitKmh: number;
   speedLimits: SpeedLimitZone[];

@@ -120,12 +120,58 @@ function sampleWorldXZ(route: RouteDef, s: number): { x: number; z: number } {
   };
 }
 
+function smoothstep01(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Returns true when a Shinkansen route is passing through open rural Japanese countryside
+ * (lakes, terraced rice paddies, forested hills) away from major city station centers.
+ */
+export function isRuralSectionAt(route: RouteDef, s: number): boolean {
+  if (route.environment !== 'shinkansen') return false;
+  for (const st of route.stations) {
+    if (Math.abs(s - st.distanceM) < 1300) {
+      return false; // Urban / town area around major stations
+    }
+  }
+  return true;
+}
+
+/**
+ * Realistic variable track elevation:
+ * - Subway: underground y = 0
+ * - Coastal (Enoshima Line): ground-level y = 0.08m along streets & ocean shore
+ * - Urban (Yamanote/Chuo/Osaka): alternates smoothly between ground-level tracks (0.25m) & elevated city viaducts (6.5m)
+ * - Shinkansen: ground-level embankments (0.5m) in rural lake/paddy stretches, elevated viaducts (8.5m) in cities & river crossings
+ */
 export function getTrackY(route: RouteDef, s: number): number {
   if (route.environment === 'subway') return 0;
-  if (route.environment === 'urban') return 6.5; // elevated Tokyo urban viaduct
-  // Tokaido Shinkansen elevated viaduct with gentle river bridge crests
-  const riverRise = isRiverBridgeAt(route, s) ? 2.2 : 0;
-  return 9.0 + riverRise;
+  if (route.environment === 'coastal') return 0.08;
+
+  if (route.environment === 'urban') {
+    // Smooth periodic ground-level vs elevated viaduct transition (~3.6 km cycle)
+    const wave = Math.sin(s * 0.00175 + 0.6);
+    const elevFactor = smoothstep01((wave + 0.15) * 2.2);
+    return 0.25 + elevFactor * 6.25;
+  }
+
+  // Shinkansen: elevated near major cities & river bridges, smoothly descends to ground-level countryside embankments!
+  let minStationDist = Infinity;
+  for (const st of route.stations) {
+    const d = Math.abs(s - st.distanceM);
+    if (d < minStationDist) minStationDist = d;
+  }
+
+  if (isRiverBridgeAt(route, s)) return 9.5;
+
+  // Within 1.5km of major stations -> elevated viaduct; smoothly ramps down to ground-level embankment in rural sections
+  const cityElevated = 1.0 - smoothstep01((minStationDist - 1200) / 700);
+  const ruralViaductWave = smoothstep01((Math.sin(s * 0.00055) - 0.1) * 2.5);
+  const elevFactor = Math.max(cityElevated, ruralViaductWave);
+
+  return 0.5 + elevFactor * 8.0;
 }
 
 export function getTrackPoint(route: RouteDef, s: number): TrackPoint {

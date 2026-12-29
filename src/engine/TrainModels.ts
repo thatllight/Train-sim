@@ -344,6 +344,7 @@ export function buildTrainConsist(
     yamanote: '山手線 内回り',
     chuo: '中央線 快速',
     osaka323: '大阪環状線',
+    enoden: '江ノ電 藤沢',
     shinkansen: 'のぞみ N700S',
     e5_hayabusa: 'はやぶさ E5',
     e7_kagayaki: 'かがやき E7',
