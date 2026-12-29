@@ -135,40 +135,60 @@ const AtmosphericMotionShader = {
         baseColor *= clamp(aoFactor, 0.66, 1.0);
       }
 
-      // ---- 9. Volumetric Height Fog (subtle low-ground mist, sun-tinted, zero hard horizon line) ----
+      // ---- 7. Volumetric Height Fog + Henyey-Greenstein Mie Scattering ----
+      vec3 camPos = (uCameraWorldMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      vec3 sunDirNorm = normalize(uSunDirWorld);
+      vec3 pixelWorldPos = reconstructWorldPos(vUv, min(rawDepth, 0.9995));
+      vec3 viewDir = normalize(pixelWorldPos - camPos);
+      float cosTheta = dot(viewDir, sunDirNorm);
+
+      // Henyey-Greenstein forward scattering phase function (g = 0.72)
+      float g = 0.72;
+      float g2 = g * g;
+      float hgPhase = (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.001), 1.5));
+      float mieGlow = clamp(hgPhase * 0.24, 0.0, 1.25);
+
       if (uFogEnabled > 0.5) {
         float geoMask = 1.0 - smoothstep(0.9982, 0.9997, rawDepth);
         if (geoMask > 0.001) {
-          vec3 worldPos = reconstructWorldPos(vUv, rawDepth);
-          vec3 camPos = (uCameraWorldMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-          vec3 viewDir = normalize(worldPos - camPos);
-
           // Gentle low-lying ground mist (thickest near y=0..6, clear up high)
-          float heightFactor = exp(-max(worldPos.y, 0.0) * 0.085);
-          float distFactor = 1.0 - exp(-max(0.0, dist - 25.0) * 0.00075 * (0.25 + 1.35 * heightFactor));
-          float fogAmount = clamp(distFactor * 0.55, 0.0, 0.62) * geoMask;
+          float heightFactor = exp(-max(pixelWorldPos.y, 0.0) * 0.085);
+          float distFactor = 1.0 - exp(-max(0.0, dist - 22.0) * 0.00078 * (0.28 + 1.35 * heightFactor));
+          float fogAmount = clamp(distFactor * 0.56, 0.0, 0.64) * geoMask;
 
-          float sunAlign = max(dot(viewDir, normalize(uSunDirWorld)), 0.0);
-          vec3 scatteredFog = mix(uFogColor, uSunTint, pow(sunAlign, 4.0) * 0.55);
-
+          vec3 scatteredFog = mix(uFogColor, uSunTint, clamp(mieGlow * 0.68, 0.0, 0.85));
           baseColor = mix(baseColor, scatteredFog, fogAmount);
         }
       }
 
-      // Subtle Volumetric Sun Light Rays (God Rays) radiating from 14° sun
+      // ---- 7b. Dithered 16-Sample Volumetric Sun Shafts (Crepuscular God Rays) ----
       if (uFogEnabled > 0.5 && uSunVisible > 0.5) {
-        vec2 deltaUv = (vUv - uSunScreenPos) * 0.12;
-        vec2 sampleUv = vUv;
-        float rays = 0.0;
-        float weight = 0.18;
-        for (int i = 0; i < 6; i++) {
+        // Interleaved Gradient Noise jitter eliminates radial ray-march banding
+        float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+
+        const int NUM_SAMPLES = 16;
+        const float DENSITY = 0.82;
+        const float DECAY = 0.92;
+        vec2 deltaUv = (vUv - uSunScreenPos) * (DENSITY / float(NUM_SAMPLES));
+        vec2 sampleUv = vUv - deltaUv * dither;
+
+        float illuminationDecay = 1.0;
+        float shaftAccum = 0.0;
+        for (int i = 0; i < NUM_SAMPLES; i++) {
           sampleUv -= deltaUv;
-          float d = texture2D(tDepth, clamp(sampleUv, 0.0, 1.0)).x;
-          rays += smoothstep(0.996, 0.9999, d) * weight;
-          weight *= 0.8;
+          vec2 clampedUv = clamp(sampleUv, 0.0, 1.0);
+          float sampleDepth = texture2D(tDepth, clampedUv).x;
+          // Unoccluded sky pixels transmit volumetric sun shafts past buildings, gantries & Mt. Fuji
+          float skyTransmit = smoothstep(0.9965, 0.9998, sampleDepth);
+          shaftAccum += skyTransmit * illuminationDecay;
+          illuminationDecay *= DECAY;
         }
-        float sunProximity = exp(-length((vUv - uSunScreenPos) * vec2(1.5, 1.1)) * 2.8);
-        baseColor += uSunTint * rays * sunProximity * 0.16;
+        shaftAccum /= float(NUM_SAMPLES);
+
+        float sunDist = length((vUv - uSunScreenPos) * vec2(uResolution.x / uResolution.y, 1.0));
+        float radialFalloff = exp(-sunDist * 1.65);
+        float forwardBoost = 0.45 + 0.55 * clamp(mieGlow, 0.0, 1.0);
+        baseColor += uSunTint * shaftAccum * radialFalloff * forwardBoost * 0.34;
       }
 
       gl_FragColor = vec4(baseColor, 1.0);

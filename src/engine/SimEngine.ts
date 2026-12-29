@@ -106,8 +106,8 @@ export class SimEngine {
       config.driveMode
     );
 
-    // Environment (14° warm sun + 1:1 GPS Mt. Fuji), Crisp 3D Ground & Real Tokyo Landmarks, World Streamer, High-Poly Train & Cockpit
-    this.envRig = createEnvironment(this.scene, routeDef, config.timeOfDay);
+    // Environment (14° warm sun + 4K texel-snapped shadows + PMREM IBL + 1:1 GPS Mt. Fuji)
+    this.envRig = createEnvironment(this.scene, this.renderer, routeDef, config.timeOfDay);
     this.mapTiles = new JapanMapTiles(this.scene, routeDef, config.timeOfDay);
     this.worldStreamer = new WorldStreamer(
       this.scene,
@@ -412,7 +412,9 @@ export class SimEngine {
     }
 
     const routeProgress = Math.min(1, Math.max(0, this.physics.distanceM / routeDef.totalLengthM));
-    this.envRig.update(this.camera.position, routeProgress);
+    const curPt = getTrackPoint(routeDef, this.physics.distanceM);
+    const forwardDir = new THREE.Vector3(curPt.dx, 0, curPt.dz).normalize();
+    this.envRig.update(this.camera.position, forwardDir, routeProgress);
   }
 
   private emitHudSnapshot(): void {

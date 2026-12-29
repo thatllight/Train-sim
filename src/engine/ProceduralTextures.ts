@@ -4,6 +4,8 @@ export interface PbrTextureSet {
   map: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
+  displacementMap: THREE.CanvasTexture;
+  aoMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -115,13 +117,80 @@ function buildNormalMapFromHeight(
   return tex;
 }
 
-function finalizeTexture(canvas: HTMLCanvasElement, repeatX: number, repeatY: number, isColor: boolean): THREE.CanvasTexture {
+function finalizeTexture(
+  canvas: HTMLCanvasElement,
+  repeatX: number,
+  repeatY: number,
+  isColor: boolean
+): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 8;
   if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+/**
+ * Converts a floating-point heightfield into:
+ * - displacementMap (normalized 0..255 grayscale for GPU vertex displacement)
+ * - aoMap (cavity ambient occlusion darkening recessed cracks, grout & stone crevices)
+ */
+function buildDisplacementAndAoMaps(
+  height: Float32Array,
+  size: number,
+  repeatX: number,
+  repeatY: number,
+  aoContrast = 0.65
+): { displacementMap: THREE.CanvasTexture; aoMap: THREE.CanvasTexture } {
+  let minH = Infinity;
+  let maxH = -Infinity;
+  for (let i = 0; i < height.length; i++) {
+    const h = height[i];
+    if (h < minH) minH = h;
+    if (h > maxH) maxH = h;
+  }
+  const span = Math.max(1e-4, maxH - minH);
+
+  const dispCanvas = document.createElement('canvas');
+  dispCanvas.width = size;
+  dispCanvas.height = size;
+  const dCtx = dispCanvas.getContext('2d')!;
+  const dImg = dCtx.createImageData(size, size);
+
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = size;
+  aoCanvas.height = size;
+  const aoCtx = aoCanvas.getContext('2d')!;
+  const aoImg = aoCtx.createImageData(size, size);
+
+  for (let i = 0; i < size * size; i++) {
+    const norm = Math.min(1, Math.max(0, (height[i] - minH) / span));
+    const dByte = Math.round(norm * 255);
+    // Cavity AO: raised areas are bright (1.0), crevices darken proportionally
+    const aoVal = 1.0 - (1.0 - norm) * aoContrast;
+    const aoByte = Math.round(Math.min(1, Math.max(0.18, aoVal)) * 255);
+
+    const idx = i * 4;
+    dImg.data[idx] = dByte;
+    dImg.data[idx + 1] = dByte;
+    dImg.data[idx + 2] = dByte;
+    dImg.data[idx + 3] = 255;
+
+    aoImg.data[idx] = aoByte;
+    aoImg.data[idx + 1] = aoByte;
+    aoImg.data[idx + 2] = aoByte;
+    aoImg.data[idx + 3] = 255;
+  }
+
+  dCtx.putImageData(dImg, 0, 0);
+  aoCtx.putImageData(aoImg, 0, 0);
+
+  return {
+    displacementMap: finalizeTexture(dispCanvas, repeatX, repeatY, false),
+    aoMap: finalizeTexture(aoCanvas, repeatX, repeatY, false),
+  };
 }
 
 /**
@@ -214,15 +283,21 @@ export function createAsphaltPbr(
   const roughnessMap = finalizeTexture(roughCanvas, repeatX, repeatY, false);
   const normalMap = buildNormalMapFromHeight(height, size, 2.8);
   normalMap.repeat.set(repeatX, repeatY);
+  normalMap.anisotropy = 8;
+  const { displacementMap, aoMap } = buildDisplacementAndAoMaps(height, size, repeatX, repeatY, 0.7);
 
   return {
     map,
     normalMap,
     roughnessMap,
+    displacementMap,
+    aoMap,
     dispose: () => {
       map.dispose();
       normalMap.dispose();
       roughnessMap.dispose();
+      displacementMap.dispose();
+      aoMap.dispose();
     },
   };
 }
@@ -282,15 +357,21 @@ export function createRockPbr(repeatX = 4, repeatY = 4): PbrTextureSet {
   const roughnessMap = finalizeTexture(roughCanvas, repeatX, repeatY, false);
   const normalMap = buildNormalMapFromHeight(height, size, 3.6);
   normalMap.repeat.set(repeatX, repeatY);
+  normalMap.anisotropy = 8;
+  const { displacementMap, aoMap } = buildDisplacementAndAoMaps(height, size, repeatX, repeatY, 0.72);
 
   return {
     map,
     normalMap,
     roughnessMap,
+    displacementMap,
+    aoMap,
     dispose: () => {
       map.dispose();
       normalMap.dispose();
       roughnessMap.dispose();
+      displacementMap.dispose();
+      aoMap.dispose();
     },
   };
 }
@@ -358,15 +439,21 @@ export function createTerrainNoisePbr(
   const roughnessMap = finalizeTexture(roughCanvas, repeatX, repeatY, false);
   const normalMap = buildNormalMapFromHeight(height, size, 1.6);
   normalMap.repeat.set(repeatX, repeatY);
+  normalMap.anisotropy = 8;
+  const { displacementMap, aoMap } = buildDisplacementAndAoMaps(height, size, repeatX, repeatY, 0.45);
 
   return {
     map,
     normalMap,
     roughnessMap,
+    displacementMap,
+    aoMap,
     dispose: () => {
       map.dispose();
       normalMap.dispose();
       roughnessMap.dispose();
+      displacementMap.dispose();
+      aoMap.dispose();
     },
   };
 }
@@ -430,15 +517,274 @@ export function createSubwayTilePbr(): PbrTextureSet {
   const roughnessMap = finalizeTexture(roughCanvas, 3, 2, false);
   const normalMap = buildNormalMapFromHeight(height, size, 3.2);
   normalMap.repeat.set(3, 2);
+  normalMap.anisotropy = 8;
+  const { displacementMap, aoMap } = buildDisplacementAndAoMaps(height, size, 3, 2, 0.78);
 
   return {
     map,
     normalMap,
     roughnessMap,
+    displacementMap,
+    aoMap,
     dispose: () => {
       map.dispose();
       normalMap.dispose();
       roughnessMap.dispose();
+      displacementMap.dispose();
+      aoMap.dispose();
+    },
+  };
+}
+
+/**
+ * 5) Crushed Railway Granite Ballast PBR set with strong stone heightfield displacement & crevice AO
+ */
+export function createBallastPbr(repeatX = 3, repeatY = 6): PbrTextureSet {
+  const size = 256;
+
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const aCtx = albedoCanvas.getContext('2d')!;
+  const aImg = aCtx.createImageData(size, size);
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+  const rImg = rCtx.createImageData(size, size);
+
+  const height = new Float32Array(size * size);
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const i = y * size + x;
+      const idx = i * 4;
+
+      // Multi-scale angular crushed stones
+      const stonesLarge = valueNoise2D(u, v, 24, 1103);
+      const stonesMed = valueNoise2D(u, v, 48, 1217);
+      const grit = valueNoise2D(u, v, 96, 1301);
+      const stain = fbmWarped(u, v, 3, 3, 1409);
+
+      const h = stonesLarge * 0.5 + stonesMed * 0.35 + grit * 0.15;
+      height[i] = h;
+
+      // Slight granite mineral tint variation (warm grey, cool basalt, pale quartz)
+      const base = 76 + h * 72 - (1 - stain) * 18;
+      const warmShift = (stonesLarge - 0.5) * 16;
+      aImg.data[idx] = Math.min(255, Math.max(0, Math.round(base + warmShift)));
+      aImg.data[idx + 1] = Math.min(255, Math.max(0, Math.round(base + warmShift * 0.4)));
+      aImg.data[idx + 2] = Math.min(255, Math.max(0, Math.round(base - warmShift * 0.3 + 4)));
+      aImg.data[idx + 3] = 255;
+
+      const rByte = Math.round((0.84 + (1 - h) * 0.14) * 255);
+      rImg.data[idx] = rByte;
+      rImg.data[idx + 1] = rByte;
+      rImg.data[idx + 2] = rByte;
+      rImg.data[idx + 3] = 255;
+    }
+  }
+
+  aCtx.putImageData(aImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  const map = finalizeTexture(albedoCanvas, repeatX, repeatY, true);
+  const roughnessMap = finalizeTexture(roughCanvas, repeatX, repeatY, false);
+  const normalMap = buildNormalMapFromHeight(height, size, 4.2);
+  normalMap.repeat.set(repeatX, repeatY);
+  normalMap.anisotropy = 8;
+  const { displacementMap, aoMap } = buildDisplacementAndAoMaps(height, size, repeatX, repeatY, 0.85);
+
+  return {
+    map,
+    normalMap,
+    roughnessMap,
+    displacementMap,
+    aoMap,
+    dispose: () => {
+      map.dispose();
+      normalMap.dispose();
+      roughnessMap.dispose();
+      displacementMap.dispose();
+      aoMap.dispose();
+    },
+  };
+}
+
+export interface BuildingFacadePbrSet extends PbrTextureSet {
+  metalnessMap: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+}
+
+/**
+ * 6) Full PBR Architectural Building Facade set:
+ *    - Albedo map: concrete spandrels + tinted glass windows
+ *    - Roughness map: glass panes = 0.08 (glossy reflection), concrete mullions = 0.86 (matte)
+ *    - Metalness map: aluminum frames & glass curtain-wall sheen = 0.52, concrete = 0.04
+ *    - Normal & AO map: recessed window reveals & cornice shadow lines
+ *    - Emissive map: ONLY lit interior rooms glow (zero bleed onto concrete walls)
+ */
+export function createBuildingFacadePbr(timeOfDay: 'day' | 'sunset' | 'night'): BuildingFacadePbrSet {
+  const width = 256;
+  const heightPx = 512;
+
+  const mkCanvas = () => {
+    const c = document.createElement('canvas');
+    c.width = width;
+    c.height = heightPx;
+    return c;
+  };
+
+  const albedoCanvas = mkCanvas();
+  const roughCanvas = mkCanvas();
+  const metalCanvas = mkCanvas();
+  const emissiveCanvas = mkCanvas();
+
+  const aCtx = albedoCanvas.getContext('2d')!;
+  const rCtx = roughCanvas.getContext('2d')!;
+  const mCtx = metalCanvas.getContext('2d')!;
+  const eCtx = emissiveCanvas.getContext('2d')!;
+
+  // Base concrete / cladding
+  aCtx.fillStyle =
+    timeOfDay === 'night' ? '#212938' : timeOfDay === 'sunset' ? '#BFB6AC' : '#D5DCE4';
+  aCtx.fillRect(0, 0, width, heightPx);
+
+  // Matte concrete roughness (0.86 -> 220) & dielectric metalness (0.04 -> 10)
+  rCtx.fillStyle = '#DCDCDC';
+  rCtx.fillRect(0, 0, width, heightPx);
+  mCtx.fillStyle = '#0A0A0A';
+  mCtx.fillRect(0, 0, width, heightPx);
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, width, heightPx);
+
+  const heightBuf = new Float32Array(width * heightPx);
+  heightBuf.fill(0.85);
+
+  let seed = 42;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  for (let y = 12; y < heightPx - 12; y += 28) {
+    // Horizontal floor spandrel ledge
+    aCtx.fillStyle =
+      timeOfDay === 'night' ? '#171E2A' : timeOfDay === 'sunset' ? '#9B9088' : '#B2BCC8';
+    aCtx.fillRect(0, y + 19, width, 5);
+
+    // Slight protruding ledge in heightfield
+    for (let ly = y + 19; ly < Math.min(heightPx, y + 24); ly++) {
+      for (let lx = 0; lx < width; lx++) {
+        heightBuf[ly * width + lx] = 1.0;
+      }
+    }
+
+    for (let x = 10; x < width - 10; x += 28) {
+      const litProb = timeOfDay === 'night' ? 0.62 : timeOfDay === 'sunset' ? 0.3 : 0.04;
+      const lit = rand() < litProb;
+
+      // Window glass albedo
+      if (lit) {
+        const warm = rand() > 0.32;
+        aCtx.fillStyle = warm ? '#FFE5A0' : '#CBE8FF';
+        eCtx.fillStyle = warm ? '#FFD982' : '#A8D8FF';
+        eCtx.fillRect(x + 1, y + 1, 16, 14);
+      } else {
+        aCtx.fillStyle =
+          timeOfDay === 'night' ? '#101826' : timeOfDay === 'sunset' ? '#495D75' : '#3E5E80';
+      }
+      aCtx.fillRect(x, y, 18, 16);
+
+      // Glossy glass roughness (0.08 -> 20) + reflective glass/frame metalness (0.55 -> 140)
+      rCtx.fillStyle = '#141414';
+      rCtx.fillRect(x, y, 18, 16);
+      mCtx.fillStyle = '#8C8C8C';
+      mCtx.fillRect(x, y, 18, 16);
+
+      // Recessed window pocket in heightfield for normalMap & cavity AO
+      for (let wy = y; wy < Math.min(heightPx, y + 16); wy++) {
+        for (let wx = x; wx < Math.min(width, x + 18); wx++) {
+          heightBuf[wy * width + wx] = 0.22;
+        }
+      }
+    }
+  }
+
+  // Generate normal & AO maps for rectangular 256x512 facade
+  const normCanvas = mkCanvas();
+  const nCtx = normCanvas.getContext('2d')!;
+  const nImg = nCtx.createImageData(width, heightPx);
+  const aoCanvas = mkCanvas();
+  const aoCtx = aoCanvas.getContext('2d')!;
+  const aoImg = aoCtx.createImageData(width, heightPx);
+  const dispCanvas = mkCanvas();
+  const dCtx = dispCanvas.getContext('2d')!;
+  const dImg = dCtx.createImageData(width, heightPx);
+
+  const at = (x: number, y: number) => {
+    const wx = ((x % width) + width) % width;
+    const wy = ((y % heightPx) + heightPx) % heightPx;
+    return heightBuf[wy * width + wx];
+  };
+
+  for (let y = 0; y < heightPx; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const idx = i * 4;
+      const dX = (at(x + 1, y) - at(x - 1, y)) * 2.4;
+      const dY = (at(x, y + 1) - at(x, y - 1)) * 2.4;
+      const inv = 1 / Math.hypot(dX, dY, 1.0);
+      nImg.data[idx] = Math.round((-dX * inv * 0.5 + 0.5) * 255);
+      nImg.data[idx + 1] = Math.round((-dY * inv * 0.5 + 0.5) * 255);
+      nImg.data[idx + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+      nImg.data[idx + 3] = 255;
+
+      const h = heightBuf[i];
+      const aoB = Math.round((0.55 + h * 0.45) * 255);
+      aoImg.data[idx] = aoB;
+      aoImg.data[idx + 1] = aoB;
+      aoImg.data[idx + 2] = aoB;
+      aoImg.data[idx + 3] = 255;
+
+      const dB = Math.round(h * 255);
+      dImg.data[idx] = dB;
+      dImg.data[idx + 1] = dB;
+      dImg.data[idx + 2] = dB;
+      dImg.data[idx + 3] = 255;
+    }
+  }
+  nCtx.putImageData(nImg, 0, 0);
+  aoCtx.putImageData(aoImg, 0, 0);
+  dCtx.putImageData(dImg, 0, 0);
+
+  const map = finalizeTexture(albedoCanvas, 1, 1, true);
+  const roughnessMap = finalizeTexture(roughCanvas, 1, 1, false);
+  const metalnessMap = finalizeTexture(metalCanvas, 1, 1, false);
+  const emissiveMap = finalizeTexture(emissiveCanvas, 1, 1, true);
+  const normalMap = finalizeTexture(normCanvas, 1, 1, false);
+  const aoMap = finalizeTexture(aoCanvas, 1, 1, false);
+  const displacementMap = finalizeTexture(dispCanvas, 1, 1, false);
+
+  return {
+    map,
+    normalMap,
+    roughnessMap,
+    metalnessMap,
+    emissiveMap,
+    displacementMap,
+    aoMap,
+    dispose: () => {
+      map.dispose();
+      normalMap.dispose();
+      roughnessMap.dispose();
+      metalnessMap.dispose();
+      emissiveMap.dispose();
+      displacementMap.dispose();
+      aoMap.dispose();
     },
   };
 }

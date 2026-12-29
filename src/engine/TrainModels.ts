@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { TimeOfDay, TrainSpec } from '../types/sim';
+import { createVolumetricHeadlightBeams } from './VolumetricLight';
 
 export interface TrainRig {
   cars: THREE.Group[];
@@ -247,34 +248,41 @@ export function buildTrainConsist(
   // 7. Physical Material with Clear Coat over metallic automotive/railway paint
   const bodyMat = new THREE.MeshPhysicalMaterial({
     color: spec.primaryColor,
-    roughness: spec.noseStyle === 'shinkansen' ? 0.24 : 0.3,
+    roughness: spec.noseStyle === 'shinkansen' ? 0.22 : 0.28,
     roughnessMap: paintNoise,
-    metalness: spec.noseStyle === 'commuter' ? 0.72 : 0.28,
+    metalness: spec.noseStyle === 'commuter' ? 0.78 : 0.34,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
-    reflectivity: 0.92,
+    clearcoatRoughness: 0.06,
+    ior: 1.52,
+    reflectivity: 0.95,
+    envMapIntensity: 1.35,
   });
 
   const secondaryMat = new THREE.MeshPhysicalMaterial({
     color: spec.secondaryColor,
-    roughness: 0.34,
-    metalness: 0.42,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.12,
+    roughness: 0.3,
+    metalness: 0.48,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.1,
+    ior: 1.5,
+    envMapIntensity: 1.25,
   });
 
   const accentMat = new THREE.MeshPhysicalMaterial({
     color: spec.accentColor,
-    roughness: 0.25,
-    metalness: 0.25,
+    roughness: 0.22,
+    metalness: 0.28,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.07,
+    clearcoatRoughness: 0.06,
+    ior: 1.52,
+    envMapIntensity: 1.3,
   });
 
   const roofMat = new THREE.MeshStandardMaterial({
     color: spec.noseStyle === 'shinkansen' ? '#E4E9F0' : '#7C8692',
-    roughness: 0.58,
-    metalness: 0.32,
+    roughness: 0.54,
+    metalness: 0.36,
+    envMapIntensity: 1.0,
   });
 
   const bogieMat = new THREE.MeshStandardMaterial({
@@ -284,15 +292,17 @@ export function buildTrainConsist(
   });
 
   const wheelSteelMat = new THREE.MeshStandardMaterial({
-    color: '#8D97A3',
-    roughness: 0.32,
-    metalness: 0.88,
+    color: '#9BA5B2',
+    roughness: 0.24,
+    metalness: 0.94,
+    envMapIntensity: 1.45,
   });
 
   const brakeDiscMat = new THREE.MeshStandardMaterial({
     color: '#5B6470',
-    roughness: 0.45,
-    metalness: 0.75,
+    roughness: 0.42,
+    metalness: 0.82,
+    envMapIntensity: 1.2,
   });
 
   // Separate physical glass windows
@@ -300,20 +310,24 @@ export function buildTrainConsist(
     color: isSubway || timeOfDay === 'night' ? '#FFE9B8' : '#162436',
     emissive: '#FFD27D',
     emissiveIntensity: windowGlow,
-    roughness: 0.06,
-    metalness: 0.15,
+    roughness: 0.04,
+    metalness: 0.12,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
+    clearcoatRoughness: 0.03,
+    ior: 1.52,
     reflectivity: 1.0,
+    envMapIntensity: 1.6,
   });
 
   const darkGlassMat = new THREE.MeshPhysicalMaterial({
     color: '#0C1520',
-    roughness: 0.05,
-    metalness: 0.2,
+    roughness: 0.04,
+    metalness: 0.18,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
+    clearcoatRoughness: 0.02,
+    ior: 1.52,
     reflectivity: 1.0,
+    envMapIntensity: 1.65,
   });
 
   // 11. HDR Emissive lights (> 1.0 so ONLY these bright emissives bloom!)
@@ -688,7 +702,7 @@ export function buildTrainConsist(
     cars.push(car);
   }
 
-  // Real SpotLight attached to lead car for headlights
+  // Real SpotLight attached to lead car for headlights with shadow mapping at night & in tunnels
   const headlightBeam = new THREE.SpotLight(
     '#FFF3D1',
     isSubway || timeOfDay === 'night' ? 120 : 20,
@@ -698,6 +712,14 @@ export function buildTrainConsist(
     1.15
   );
   headlightBeam.position.set(0, 2.05, -L / 2 - 0.3);
+  if (isSubway || timeOfDay === 'night') {
+    headlightBeam.castShadow = true;
+    headlightBeam.shadow.mapSize.set(1024, 1024);
+    headlightBeam.shadow.camera.near = 1.5;
+    headlightBeam.shadow.camera.far = 160;
+    headlightBeam.shadow.bias = -0.0004;
+    headlightBeam.shadow.normalBias = 0.03;
+  }
 
   const headlightTarget = new THREE.Object3D();
   headlightTarget.position.set(0, 0.5, -L / 2 - 65);
@@ -706,8 +728,28 @@ export function buildTrainConsist(
   cars[0].add(headlightTarget);
   headlightBeam.target = headlightTarget;
 
+  // 7. 3D Volumetric Headlight Light Cones (Fresnel edge fade + mist turbulence)
+  const volIntensity = isSubway
+    ? 0.42
+    : timeOfDay === 'night'
+      ? 0.38
+      : timeOfDay === 'sunset'
+        ? 0.22
+        : 0.08;
+  const volHalfX = spec.noseStyle === 'shinkansen' ? 0.72 : 0.84;
+  const volY = spec.noseStyle === 'shinkansen' ? 1.55 : 2.15;
+  const volumetricBeams = createVolumetricHeadlightBeams(
+    volHalfX,
+    volY,
+    -L / 2 - 0.15,
+    volIntensity,
+    '#FFF2CC'
+  );
+  cars[0].add(volumetricBeams.group);
+
   const setHeadlights = (on: boolean) => {
     headlightBeam.visible = on;
+    volumetricBeams.setVisible(on);
     for (const m of headlightMeshes) {
       const mat = m.material as THREE.MeshStandardMaterial;
       mat.emissiveIntensity = on ? 3.4 : 0.04;
@@ -722,6 +764,8 @@ export function buildTrainConsist(
   };
 
   const updateDynamic = (speedMs: number, dt: number, notch: number, timeS: number) => {
+    volumetricBeams.update(timeS);
+
     // Rotate all separate steel wheels proportionally to linear track speed (r = 0.42m)
     const wheelDelta = (speedMs * dt) / 0.42;
     for (let i = 0; i < spinningWheels.length; i++) {

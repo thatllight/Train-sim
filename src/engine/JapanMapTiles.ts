@@ -46,16 +46,22 @@ export class JapanMapTiles {
       );
     }
 
+    const dispScale = isUrban ? 0.08 : 1.85;
     const mat = new THREE.MeshStandardMaterial({
       map: this.groundPbr.map,
       normalMap: this.groundPbr.normalMap,
-      normalScale: new THREE.Vector2(isUrban ? 0.55 : 0.2, isUrban ? 0.55 : 0.2),
+      normalScale: new THREE.Vector2(isUrban ? 0.65 : 0.35, isUrban ? 0.65 : 0.35),
       roughnessMap: this.groundPbr.roughnessMap,
+      aoMap: this.groundPbr.aoMap,
+      aoMapIntensity: isUrban ? 0.55 : 0.45,
+      displacementMap: this.groundPbr.displacementMap,
+      displacementScale: dispScale,
+      displacementBias: -dispScale,
       roughness: 1.0,
       metalness: isUrban ? 0.06 : 0.02,
     });
 
-    const geo = new THREE.PlaneGeometry(3600, 3600);
+    const geo = new THREE.PlaneGeometry(3600, 3600, 128, 128);
     this.groundMesh = new THREE.Mesh(geo, mat);
     this.groundMesh.rotation.x = -Math.PI / 2;
     this.groundMesh.position.y = -0.05;

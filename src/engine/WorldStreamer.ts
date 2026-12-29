@@ -2,11 +2,23 @@ import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { getTrackPoint, isRiverBridgeAt, isRuralSectionAt } from '../sim/trackMath';
 import type { DriveMode, RouteDef, StationDef, StationPhase, TimeOfDay } from '../types/sim';
-import { createLeafyTreeGeometries } from './ProceduralFoliage';
+import { createLeafyTreeGeometries, createShrubGeometry } from './ProceduralFoliage';
+import {
+  createBridgeTrussBayGeometry,
+  createCatenaryGantryGeometry,
+  createJapaneseHouseGeometry,
+  createJapaneseTowerGeometry,
+  createRailProfileGeometry,
+  createStreetLampGeometry,
+  createViaductPierGeometry,
+} from './ProceduralModels';
 import {
   createAsphaltPbr,
+  createBallastPbr,
+  createBuildingFacadePbr,
   createSubwayTilePbr,
   createTerrainNoisePbr,
+  type BuildingFacadePbrSet,
   type PbrTextureSet,
 } from './ProceduralTextures';
 
@@ -37,40 +49,6 @@ function mulberry32(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-function createWindowTexture(timeOfDay: TimeOfDay): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle =
-    timeOfDay === 'night' ? '#1E2533' : timeOfDay === 'sunset' ? '#B9B0A8' : '#CFD6DE';
-  ctx.fillRect(0, 0, 256, 512);
-
-  const rand = mulberry32(42);
-  for (let y = 12; y < 500; y += 28) {
-    ctx.fillStyle =
-      timeOfDay === 'night' ? '#151B26' : timeOfDay === 'sunset' ? '#998E86' : '#AEB8C4';
-    ctx.fillRect(0, y + 18, 256, 5);
-
-    for (let x = 10; x < 246; x += 28) {
-      const lit = rand() < (timeOfDay === 'night' ? 0.62 : timeOfDay === 'sunset' ? 0.32 : 0.04);
-      if (lit) {
-        ctx.fillStyle = rand() > 0.35 ? '#FFE5A0' : '#C8E6FF';
-      } else {
-        ctx.fillStyle =
-          timeOfDay === 'night' ? '#111722' : timeOfDay === 'sunset' ? '#4F6075' : '#4C6A87';
-      }
-      ctx.fillRect(x, y, 18, 16);
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
 function createStationSignTexture(station: StationDef, lineColor: string): THREE.CanvasTexture {
@@ -173,14 +151,22 @@ export class WorldStreamer {
 
   private planarReflector: Reflector | null = null;
 
-  // Shared geometries for high-FPS InstancedMesh rendering
+  // Shared procedural geometries for high-FPS GPU InstancedMesh rendering
   private sleeperGeo = new THREE.BoxGeometry(2.45, 0.14, 0.24);
-  private railSegGeo = new THREE.BoxGeometry(0.11, 0.16, 5.25);
-  private mastPoleGeo = new THREE.BoxGeometry(0.24, 6.4, 0.24);
-  private mastBeamGeo = new THREE.BoxGeometry(9.6, 0.22, 0.22);
+  private railSegGeo = createRailProfileGeometry(5.25);
+  private gantryGeo = createCatenaryGantryGeometry();
+  private viaductPierGeo = createViaductPierGeometry();
+  private bridgeTrussGeo = createBridgeTrussBayGeometry(25);
+  private streetLampGeo = createStreetLampGeometry();
+  private lampBulbGeo = new THREE.BoxGeometry(0.36, 0.08, 0.18);
+  private neonSignGeo = new THREE.BoxGeometry(1, 1, 2.2);
+  private soundBarrierGeo = new THREE.BoxGeometry(0.22, 1.45, 5.15);
+  private deckGeo = new THREE.BoxGeometry(10.8, 0.75, 5.45, 8, 1, 4);
   private treeTrunkGeo: THREE.BufferGeometry;
   private treeLeavesGeo: THREE.BufferGeometry;
-  private buildingGeo = new THREE.BoxGeometry(1, 1, 1);
+  private shrubGeo: THREE.BufferGeometry;
+  private towerGeo = createJapaneseTowerGeometry();
+  private houseGeo = createJapaneseHouseGeometry();
   // 4.8m overlapping tunnel segments every 4m -> airtight smooth curved tunnels!
   private tilePanelGeo = new THREE.BoxGeometry(0.32, 4.9, 4.85);
   private tunnelCeilingGeo = new THREE.BoxGeometry(12.2, 0.45, 4.85);
@@ -188,6 +174,7 @@ export class WorldStreamer {
   private tunnelLightGeo = new THREE.BoxGeometry(0.42, 0.12, 2.4);
 
   private asphaltPbr: PbrTextureSet;
+  private ballastPbr: PbrTextureSet;
   private concretePbr: PbrTextureSet;
   private grassPbr: PbrTextureSet;
   private ricePbr: PbrTextureSet;
@@ -205,10 +192,11 @@ export class WorldStreamer {
   private trunkMat: THREE.MeshStandardMaterial;
   private tunnelWallMat: THREE.MeshStandardMaterial;
   private tunnelLightMat: THREE.MeshBasicMaterial;
+  private lampBulbMat: THREE.MeshBasicMaterial;
   private neonMats: THREE.MeshBasicMaterial[];
   private stopLineTex: THREE.CanvasTexture;
-  private windowTex: THREE.CanvasTexture;
-  private waterMat: THREE.MeshStandardMaterial;
+  private facadePbr: BuildingFacadePbrSet;
+  private waterMat: THREE.MeshPhysicalMaterial;
   private trussMat: THREE.MeshStandardMaterial;
 
   constructor(
@@ -222,12 +210,13 @@ export class WorldStreamer {
     this.timeOfDay = timeOfDay;
     this.driveMode = driveMode;
 
-    // Build realistic branching trees with individual leaves!
+    // Build realistic branching trees & embankment shrubs!
     const leafy = createLeafyTreeGeometries();
     this.treeTrunkGeo = leafy.trunkGeo;
     this.treeLeavesGeo = leafy.leavesGeo;
+    this.shrubGeo = createShrubGeometry();
 
-    this.windowTex = createWindowTexture(timeOfDay);
+    this.facadePbr = createBuildingFacadePbr(timeOfDay);
     this.stopLineTex = createStopLineTexture();
 
     const wetness = timeOfDay === 'night' ? 0.65 : timeOfDay === 'sunset' ? 0.5 : 0.35;
@@ -237,6 +226,7 @@ export class WorldStreamer {
       4,
       4
     );
+    this.ballastPbr = createBallastPbr(3, 4);
     this.concretePbr = createAsphaltPbr(
       route.environment === 'subway' ? '#3B424D' : '#8C929A',
       wetness * 0.8,
@@ -250,67 +240,111 @@ export class WorldStreamer {
     this.sleeperMat = new THREE.MeshStandardMaterial({
       color: route.environment === 'shinkansen' ? '#A4ACB5' : '#4E443B',
       normalMap: this.concretePbr.normalMap,
+      aoMap: this.concretePbr.aoMap,
+      aoMapIntensity: 0.6,
       roughness: 0.88,
     });
     this.railMat = new THREE.MeshStandardMaterial({
-      color: '#9BA5B0',
-      metalness: 0.72,
-      roughness: 0.42,
+      color: '#B6C0CC',
+      metalness: 0.92,
+      roughness: 0.22,
+      envMapIntensity: 1.4,
     });
     this.concreteMat = new THREE.MeshStandardMaterial({
       map: this.concretePbr.map,
       normalMap: this.concretePbr.normalMap,
       normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: this.concretePbr.roughnessMap,
+      aoMap: this.concretePbr.aoMap,
+      aoMapIntensity: 0.65,
+      displacementMap: this.concretePbr.displacementMap,
+      displacementScale: 0.03,
+      displacementBias: -0.015,
       roughness: 1.0,
     });
     this.ballastMat = new THREE.MeshStandardMaterial({
-      map: this.asphaltPbr.map,
-      normalMap: this.asphaltPbr.normalMap,
-      normalScale: new THREE.Vector2(1.0, 1.0),
-      roughnessMap: this.asphaltPbr.roughnessMap,
+      map: this.ballastPbr.map,
+      normalMap: this.ballastPbr.normalMap,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughnessMap: this.ballastPbr.roughnessMap,
+      aoMap: this.ballastPbr.aoMap,
+      aoMapIntensity: 0.8,
+      displacementMap: this.ballastPbr.displacementMap,
+      displacementScale: 0.055,
+      displacementBias: -0.03,
       roughness: 1.0,
     });
+    this.lampBulbMat = new THREE.MeshBasicMaterial({
+      color:
+        timeOfDay === 'night'
+          ? new THREE.Color(2.6, 2.1, 1.25)
+          : timeOfDay === 'sunset'
+            ? new THREE.Color(2.1, 1.6, 0.9)
+            : new THREE.Color('#D5DCE4'),
+      toneMapped: timeOfDay === 'day',
+    });
     this.mastMat = new THREE.MeshStandardMaterial({
-      color: '#6C7580',
-      metalness: 0.55,
-      roughness: 0.45,
+      color: '#737D89',
+      metalness: 0.68,
+      roughness: 0.36,
+      envMapIntensity: 1.25,
     });
     this.buildingMat = new THREE.MeshStandardMaterial({
-      map: this.windowTex,
-      normalMap: this.concretePbr.normalMap,
-      normalScale: new THREE.Vector2(0.32, 0.32),
+      map: this.facadePbr.map,
+      normalMap: this.facadePbr.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: this.facadePbr.roughnessMap,
+      metalnessMap: this.facadePbr.metalnessMap,
+      aoMap: this.facadePbr.aoMap,
+      aoMapIntensity: 0.65,
       emissive: timeOfDay === 'night' ? '#FFE4A8' : timeOfDay === 'sunset' ? '#FFCC8A' : '#000000',
-      emissiveMap: this.windowTex,
-      emissiveIntensity: timeOfDay === 'night' ? 1.45 : timeOfDay === 'sunset' ? 0.35 : 0,
-      roughness: 0.7,
+      emissiveMap: this.facadePbr.emissiveMap,
+      emissiveIntensity: timeOfDay === 'night' ? 1.55 : timeOfDay === 'sunset' ? 0.55 : 0,
+      roughness: 1.0,
+      metalness: 1.0,
+      envMapIntensity: 1.35,
     });
     this.buildingAltMat = new THREE.MeshStandardMaterial({
-      map: this.windowTex,
+      map: this.facadePbr.map,
+      normalMap: this.facadePbr.normalMap,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughnessMap: this.facadePbr.roughnessMap,
+      metalnessMap: this.facadePbr.metalnessMap,
+      aoMap: this.facadePbr.aoMap,
+      aoMapIntensity: 0.55,
       color: timeOfDay === 'night' ? '#A4B4CC' : '#E8E3DC',
-      emissive: timeOfDay === 'night' ? '#B9E2FF' : '#000000',
-      emissiveMap: this.windowTex,
-      emissiveIntensity: timeOfDay === 'night' ? 1.15 : 0,
-      roughness: 0.62,
+      emissive: timeOfDay === 'night' ? '#B9E2FF' : timeOfDay === 'sunset' ? '#FFD5A0' : '#000000',
+      emissiveMap: this.facadePbr.emissiveMap,
+      emissiveIntensity: timeOfDay === 'night' ? 1.35 : timeOfDay === 'sunset' ? 0.4 : 0,
+      roughness: 1.0,
+      metalness: 0.9,
+      envMapIntensity: 1.25,
     });
     this.sakuraMat = new THREE.MeshStandardMaterial({
       color: timeOfDay === 'night' ? '#B27C8E' : '#F6B8CE',
-      roughness: 0.78,
+      roughness: 0.76,
       side: THREE.DoubleSide,
     });
     this.greenTreeMat = new THREE.MeshStandardMaterial({
       color: timeOfDay === 'night' ? '#1E3C28' : '#3C7E46',
-      roughness: 0.82,
+      roughness: 0.8,
       side: THREE.DoubleSide,
     });
-    this.trunkMat = new THREE.MeshStandardMaterial({ color: '#4E392C', roughness: 0.95 });
+    this.trunkMat = new THREE.MeshStandardMaterial({
+      color: '#4E392C',
+      normalMap: this.concretePbr.normalMap,
+      roughness: 0.94,
+    });
     this.tunnelWallMat = new THREE.MeshStandardMaterial({
       map: this.tilePbr.map,
       normalMap: this.tilePbr.normalMap,
-      normalScale: new THREE.Vector2(1.1, 1.1),
+      normalScale: new THREE.Vector2(1.2, 1.2),
       roughnessMap: this.tilePbr.roughnessMap,
+      aoMap: this.tilePbr.aoMap,
+      aoMapIntensity: 0.75,
       roughness: 1.0,
-      metalness: 0.12,
+      metalness: 0.14,
+      envMapIntensity: 1.15,
     });
 
     this.tunnelLightMat = new THREE.MeshBasicMaterial({
@@ -323,17 +357,23 @@ export class WorldStreamer {
       new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.75, 0.2), toneMapped: false }),
       new THREE.MeshBasicMaterial({ color: new THREE.Color(0.65, 2.4, 0.55), toneMapped: false }),
     ];
-    this.waterMat = new THREE.MeshStandardMaterial({
-      color: timeOfDay === 'night' ? '#0C1F38' : timeOfDay === 'sunset' ? '#A46F5A' : '#2C6FA8',
+    this.waterMat = new THREE.MeshPhysicalMaterial({
+      color: timeOfDay === 'night' ? '#0C1F38' : timeOfDay === 'sunset' ? '#8C5E4E' : '#1E649B',
       normalMap: this.grassPbr.normalMap,
-      normalScale: new THREE.Vector2(0.2, 0.2),
-      roughness: 0.14,
-      metalness: 0.45,
+      normalScale: new THREE.Vector2(0.24, 0.24),
+      roughness: 0.06,
+      metalness: 0.12,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      ior: 1.333,
+      reflectivity: 0.96,
+      envMapIntensity: 1.65,
     });
     this.trussMat = new THREE.MeshStandardMaterial({
       color: '#C23B2B',
-      roughness: 0.42,
-      metalness: 0.48,
+      roughness: 0.36,
+      metalness: 0.62,
+      envMapIntensity: 1.25,
     });
 
     this.initPlanarReflector();
@@ -549,14 +589,15 @@ export class WorldStreamer {
     sleepers.instanceMatrix.needsUpdate = true;
     group.add(sleepers);
 
-    // 2) Instanced Rails & Trackbed Deck
+    // 2) Instanced Vignoles I-Profile Rails & Displaced Trackbed Deck
     const segCount = 20;
     const segLen = CHUNK_LENGTH / segCount;
     const rails = new THREE.InstancedMesh(this.railSegGeo, this.railMat, segCount * 4);
-    const deckGeo = new THREE.BoxGeometry(10.8, 0.75, segLen + 0.45);
+    rails.castShadow = true;
+    rails.receiveShadow = true;
     const deckMesh = new THREE.InstancedMesh(
-      deckGeo,
-      this.route.environment === 'subway' ? this.ballastMat : this.concreteMat,
+      this.deckGeo,
+      this.route.environment === 'shinkansen' ? this.concreteMat : this.ballastMat,
       segCount
     );
     deckMesh.receiveShadow = true;
@@ -707,29 +748,27 @@ export class WorldStreamer {
     dummy: THREE.Object3D
   ): void {
     const mastCount = 3;
-    const poles = new THREE.InstancedMesh(this.mastPoleGeo, this.mastMat, mastCount * 2);
-    const beams = new THREE.InstancedMesh(this.mastBeamGeo, this.mastMat, mastCount);
-    poles.castShadow = true;
-    beams.castShadow = true;
+    const gantries = new THREE.InstancedMesh(this.gantryGeo, this.mastMat, mastCount);
+    gantries.castShadow = true;
+    gantries.receiveShadow = true;
 
     const pillarTransforms: Array<{ x: number; y: number; z: number; h: number; heading: number }> = [];
 
-    let pi = 0;
     for (let i = 0; i < mastCount; i++) {
       const s = startS + (i + 0.5) * (CHUNK_LENGTH / mastCount);
       const pt = getTrackPoint(this.route, s);
       const rightX = -pt.dz;
       const rightZ = pt.dx;
 
-      for (const sideOffset of [-2.8, 7.2]) {
-        dummy.position.set(pt.x + rightX * sideOffset, pt.y + 3.1, pt.z + rightZ * sideOffset);
-        dummy.rotation.set(0, -pt.heading, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        poles.setMatrixAt(pi++, dummy.matrix);
+      dummy.position.set(pt.x, pt.y, pt.z);
+      dummy.rotation.set(0, -pt.heading, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      gantries.setMatrixAt(i, dummy.matrix);
 
-        // Only place concrete viaduct pillars when elevated above ground level!
-        if (pt.y > 1.6) {
+      // Only place chamfered concrete viaduct T-piers when elevated above ground level!
+      if (pt.y > 1.6) {
+        for (const sideOffset of [-2.8, 7.2]) {
           pillarTransforms.push({
             x: pt.x + rightX * sideOffset * 0.72,
             y: (pt.y - 0.5) * 0.5,
@@ -739,21 +778,17 @@ export class WorldStreamer {
           });
         }
       }
-
-      dummy.position.set(pt.x + rightX * 2.2, pt.y + 6.1, pt.z + rightZ * 2.2);
-      dummy.rotation.set(0, -pt.heading, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      beams.setMatrixAt(i, dummy.matrix);
     }
 
-    poles.instanceMatrix.needsUpdate = true;
-    beams.instanceMatrix.needsUpdate = true;
-    group.add(poles, beams);
+    gantries.instanceMatrix.needsUpdate = true;
+    group.add(gantries);
 
     if (pillarTransforms.length > 0) {
-      const unitPillarGeo = new THREE.BoxGeometry(1.5, 1.0, 1.5);
-      const pillars = new THREE.InstancedMesh(unitPillarGeo, this.concreteMat, pillarTransforms.length);
+      const pillars = new THREE.InstancedMesh(
+        this.viaductPierGeo,
+        this.concreteMat,
+        pillarTransforms.length
+      );
       pillars.castShadow = true;
       pillars.receiveShadow = true;
       for (let i = 0; i < pillarTransforms.length; i++) {
@@ -766,6 +801,48 @@ export class WorldStreamer {
       }
       pillars.instanceMatrix.needsUpdate = true;
       group.add(pillars);
+
+      // Instanced Shinkansen / elevated concrete acoustic sound barriers along viaduct edges
+      if (this.route.environment === 'shinkansen') {
+        const barrierSegs = 20;
+        const step = CHUNK_LENGTH / barrierSegs;
+        const validBarriers: Array<{ x: number; y: number; z: number; heading: number }> = [];
+        for (let i = 0; i < barrierSegs; i++) {
+          const s = startS + (i + 0.5) * step;
+          if (this.isInsideAnyStation(s)) continue;
+          const pt = getTrackPoint(this.route, s);
+          if (pt.y <= 1.6) continue;
+          const rx = -pt.dz;
+          const rz = pt.dx;
+          for (const edge of [-3.1, 7.5]) {
+            validBarriers.push({
+              x: pt.x + rx * edge,
+              y: pt.y + 0.65,
+              z: pt.z + rz * edge,
+              heading: pt.heading,
+            });
+          }
+        }
+        if (validBarriers.length > 0) {
+          const barriers = new THREE.InstancedMesh(
+            this.soundBarrierGeo,
+            this.concreteMat,
+            validBarriers.length
+          );
+          barriers.castShadow = true;
+          barriers.receiveShadow = true;
+          for (let i = 0; i < validBarriers.length; i++) {
+            const b = validBarriers[i];
+            dummy.position.set(b.x, b.y, b.z);
+            dummy.rotation.set(0, -b.heading, 0);
+            dummy.scale.set(1, 1, 1);
+            dummy.updateMatrix();
+            barriers.setMatrixAt(i, dummy.matrix);
+          }
+          barriers.instanceMatrix.needsUpdate = true;
+          group.add(barriers);
+        }
+      }
     }
   }
 
@@ -807,11 +884,12 @@ export class WorldStreamer {
     beach.receiveShadow = true;
     group.add(beach);
 
-    // Japanese coastal residential houses & cafés on the inland (right) side
+    // Japanese coastal residential houses & cafés on the inland (right) side (GPU instanced + instanceColor)
     const houseCount = 20;
-    const houses = new THREE.InstancedMesh(this.buildingGeo, this.buildingAltMat, houseCount);
+    const houses = new THREE.InstancedMesh(this.houseGeo, this.buildingAltMat, houseCount);
     houses.castShadow = true;
     houses.receiveShadow = true;
+    const instCol = new THREE.Color();
     for (let i = 0; i < houseCount; i++) {
       const s = startS + rand() * CHUNK_LENGTH;
       const pt = getTrackPoint(this.route, s);
@@ -820,23 +898,27 @@ export class WorldStreamer {
       const lateral = 13 + rand() * 95;
       const w = 6 + rand() * 7;
       const d = 6 + rand() * 7;
-      const h = 5 + rand() * 9;
+      const h = 5 + rand() * 8;
 
       dummy.position.set(pt.x + rx * lateral, h / 2, pt.z + rz * lateral);
       dummy.rotation.set(0, -pt.heading, 0);
       dummy.scale.set(w, h, d);
       dummy.updateMatrix();
       houses.setMatrixAt(i, dummy.matrix);
+      instCol.setHSL(0.08 + rand() * 0.06, 0.14 + rand() * 0.12, 0.78 + rand() * 0.18);
+      houses.setColorAt(i, instCol);
     }
     houses.instanceMatrix.needsUpdate = true;
+    if (houses.instanceColor) houses.instanceColor.needsUpdate = true;
     group.add(houses);
 
-    // Branching leafy coastal pines & sakura trees
+    // Branching leafy coastal pines & sakura trees + embankment shrubs (GPU instanced + instanceColor)
     const treeCount = 16;
+    const isCoastalSakura = Math.abs(Math.floor(startS / 100)) % 3 === 0;
     const trunks = new THREE.InstancedMesh(this.treeTrunkGeo, this.trunkMat, treeCount);
     const leaves = new THREE.InstancedMesh(
       this.treeLeavesGeo,
-      Math.abs(Math.floor(startS / 100)) % 3 === 0 ? this.sakuraMat : this.greenTreeMat,
+      isCoastalSakura ? this.sakuraMat : this.greenTreeMat,
       treeCount
     );
     leaves.castShadow = true;
@@ -854,10 +936,59 @@ export class WorldStreamer {
       dummy.updateMatrix();
       trunks.setMatrixAt(i, dummy.matrix);
       leaves.setMatrixAt(i, dummy.matrix);
+      instCol.setRGB(0.86 + rand() * 0.24, 0.86 + rand() * 0.22, 0.86 + rand() * 0.2);
+      leaves.setColorAt(i, instCol);
     }
     trunks.instanceMatrix.needsUpdate = true;
     leaves.instanceMatrix.needsUpdate = true;
+    if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
     group.add(trunks, leaves);
+
+    const shrubCount = 24;
+    const shrubs = new THREE.InstancedMesh(this.shrubGeo, this.greenTreeMat, shrubCount);
+    shrubs.receiveShadow = true;
+    for (let i = 0; i < shrubCount; i++) {
+      const s = startS + rand() * CHUNK_LENGTH;
+      const pt = getTrackPoint(this.route, s);
+      const rx = -pt.dz;
+      const rz = pt.dx;
+      const lateral = i % 3 === 0 ? -(7.2 + rand() * 3.5) : 9.5 + rand() * 28;
+      const sc = 0.75 + rand() * 0.7;
+      dummy.position.set(pt.x + rx * lateral, 0, pt.z + rz * lateral);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(sc, sc * (0.8 + rand() * 0.35), sc);
+      dummy.updateMatrix();
+      shrubs.setMatrixAt(i, dummy.matrix);
+      instCol.setRGB(0.78 + rand() * 0.3, 0.84 + rand() * 0.24, 0.76 + rand() * 0.2);
+      shrubs.setColorAt(i, instCol);
+    }
+    shrubs.instanceMatrix.needsUpdate = true;
+    if (shrubs.instanceColor) shrubs.instanceColor.needsUpdate = true;
+    group.add(shrubs);
+
+    // Instanced seaside promenade streetlamps
+    const lampCount = 5;
+    const lamps = new THREE.InstancedMesh(this.streetLampGeo, this.mastMat, lampCount);
+    const bulbs = new THREE.InstancedMesh(this.lampBulbGeo, this.lampBulbMat, lampCount);
+    lamps.castShadow = true;
+    for (let i = 0; i < lampCount; i++) {
+      const s = startS + (i + 0.5) * (CHUNK_LENGTH / lampCount);
+      const pt = getTrackPoint(this.route, s);
+      const rx = -pt.dz;
+      const rz = pt.dx;
+      dummy.position.set(pt.x - rx * 7.2, pt.y, pt.z - rz * 7.2);
+      dummy.rotation.set(0, -pt.heading, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      lamps.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(pt.x - rx * 5.98, pt.y + 5.96, pt.z - rz * 5.98);
+      dummy.updateMatrix();
+      bulbs.setMatrixAt(i, dummy.matrix);
+    }
+    lamps.instanceMatrix.needsUpdate = true;
+    bulbs.instanceMatrix.needsUpdate = true;
+    group.add(lamps, bulbs);
 
     // Iconic Kamakurakokomae-style yellow/black Fumikiri level crossing every 200m!
     if (Math.abs(Math.floor(startS / 100)) % 2 === 1 && !this.isInsideAnyStation(startS + 50)) {
@@ -891,8 +1022,9 @@ export class WorldStreamer {
   }
 
   /**
-   * Dense multi-ring Japanese cityscapes (54 buildings per 100m chunk extending 230m out on both sides)
-   * so there is ZERO empty void at the edges, plus branching leafy Sakura trees!
+   * Dense multi-ring Japanese cityscapes (54 procedural towers per 100m chunk extending 230m out)
+   * with GPU InstancedMesh, per-instance architectural color tints, instanced neon signs,
+   * streetlamps, and branching leafy Sakura trees!
    */
   private buildDenseUrbanScenery(
     group: THREE.Group,
@@ -900,16 +1032,18 @@ export class WorldStreamer {
     rand: () => number,
     dummy: THREE.Object3D
   ): void {
-    // Ring 1 (Close urban street buildings) + Ring 2 (Deep city skyline blocks)
+    // Ring 1 (Close urban street towers) + Ring 2 (Deep city skyline blocks)
     const countA = 28;
     const countB = 26;
-    const buildingsA = new THREE.InstancedMesh(this.buildingGeo, this.buildingMat, countA);
-    const buildingsB = new THREE.InstancedMesh(this.buildingGeo, this.buildingAltMat, countB);
+    const buildingsA = new THREE.InstancedMesh(this.towerGeo, this.buildingMat, countA);
+    const buildingsB = new THREE.InstancedMesh(this.towerGeo, this.buildingAltMat, countB);
     buildingsA.castShadow = true;
     buildingsA.receiveShadow = true;
     buildingsB.receiveShadow = true;
 
-    const neonBoxes: Array<{ x: number; y: number; z: number; w: number; h: number; matIdx: number }> = [];
+    const instCol = new THREE.Color();
+    const neonBuckets: Array<Array<{ x: number; y: number; z: number; w: number; h: number; heading: number }>> =
+      this.neonMats.map(() => []);
 
     for (let i = 0; i < countA; i++) {
       const s = startS + rand() * CHUNK_LENGTH;
@@ -930,15 +1064,18 @@ export class WorldStreamer {
       dummy.scale.set(bw, bh, bd);
       dummy.updateMatrix();
       buildingsA.setMatrixAt(i, dummy.matrix);
+      instCol.setHSL(0.56 + (rand() - 0.5) * 0.12, 0.08 + rand() * 0.1, 0.8 + rand() * 0.2);
+      buildingsA.setColorAt(i, instCol);
 
       if (Math.abs(lateral) < 34 && rand() > 0.35) {
-        neonBoxes.push({
+        const matIdx = Math.floor(rand() * this.neonMats.length);
+        neonBuckets[matIdx].push({
           x: pt.x + rightX * (isLeft ? lateral + bw * 0.52 : lateral - bw * 0.52),
           y: 9 + rand() * Math.min(24, bh - 8),
           z: bz,
           w: 0.4,
           h: 3.5 + rand() * 5.5,
-          matIdx: Math.floor(rand() * this.neonMats.length),
+          heading: pt.heading,
         });
       }
     }
@@ -960,22 +1097,61 @@ export class WorldStreamer {
       dummy.scale.set(bw, bh, bd);
       dummy.updateMatrix();
       buildingsB.setMatrixAt(i, dummy.matrix);
+      instCol.setHSL(0.08 + rand() * 0.5, 0.06 + rand() * 0.08, 0.78 + rand() * 0.2);
+      buildingsB.setColorAt(i, instCol);
     }
 
     buildingsA.instanceMatrix.needsUpdate = true;
     buildingsB.instanceMatrix.needsUpdate = true;
+    if (buildingsA.instanceColor) buildingsA.instanceColor.needsUpdate = true;
+    if (buildingsB.instanceColor) buildingsB.instanceColor.needsUpdate = true;
     group.add(buildingsA, buildingsB);
 
-    for (const nb of neonBoxes) {
-      const sign = new THREE.Mesh(
-        new THREE.BoxGeometry(nb.w, nb.h, 2.2),
-        this.neonMats[nb.matIdx]
-      );
-      sign.position.set(nb.x, nb.y, nb.z);
-      group.add(sign);
+    // GPU-instanced Neon Signs (1 draw call per neon color instead of per-sign meshes!)
+    for (let m = 0; m < neonBuckets.length; m++) {
+      const bucket = neonBuckets[m];
+      if (bucket.length === 0) continue;
+      const neonInst = new THREE.InstancedMesh(this.neonSignGeo, this.neonMats[m], bucket.length);
+      for (let i = 0; i < bucket.length; i++) {
+        const nb = bucket[i];
+        dummy.position.set(nb.x, nb.y, nb.z);
+        dummy.rotation.set(0, -nb.heading, 0);
+        dummy.scale.set(nb.w, nb.h, 1);
+        dummy.updateMatrix();
+        neonInst.setMatrixAt(i, dummy.matrix);
+      }
+      neonInst.instanceMatrix.needsUpdate = true;
+      group.add(neonInst);
     }
 
-    // Real branching leafy Sakura trees along Tokyo embankments
+    // Instanced trackside urban streetlamps
+    const lampCount = 6;
+    const lamps = new THREE.InstancedMesh(this.streetLampGeo, this.mastMat, lampCount);
+    const bulbs = new THREE.InstancedMesh(this.lampBulbGeo, this.lampBulbMat, lampCount);
+    lamps.castShadow = true;
+    for (let i = 0; i < lampCount; i++) {
+      const s = startS + (i + 0.5) * (CHUNK_LENGTH / lampCount);
+      const pt = getTrackPoint(this.route, s);
+      const rx = -pt.dz;
+      const rz = pt.dx;
+      const side = i % 2 === 0 ? -1 : 1;
+      const lat = side === -1 ? -8.4 : 12.8;
+      dummy.position.set(pt.x + rx * lat, 0, pt.z + rz * lat);
+      dummy.rotation.set(0, -pt.heading + (side === 1 ? Math.PI : 0), 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      lamps.setMatrixAt(i, dummy.matrix);
+
+      const bulbLat = lat - side * 1.22;
+      dummy.position.set(pt.x + rx * bulbLat, 5.96, pt.z + rz * bulbLat);
+      dummy.updateMatrix();
+      bulbs.setMatrixAt(i, dummy.matrix);
+    }
+    lamps.instanceMatrix.needsUpdate = true;
+    bulbs.instanceMatrix.needsUpdate = true;
+    group.add(lamps, bulbs);
+
+    // Real branching leafy Sakura trees along Tokyo embankments (GPU instanced + color tint)
     const treeCount = 14;
     const trunks = new THREE.InstancedMesh(this.treeTrunkGeo, this.trunkMat, treeCount);
     const leaves = new THREE.InstancedMesh(this.treeLeavesGeo, this.sakuraMat, treeCount);
@@ -994,9 +1170,12 @@ export class WorldStreamer {
       dummy.updateMatrix();
       trunks.setMatrixAt(i, dummy.matrix);
       leaves.setMatrixAt(i, dummy.matrix);
+      instCol.setRGB(0.9 + rand() * 0.14, 0.82 + rand() * 0.18, 0.86 + rand() * 0.16);
+      leaves.setColorAt(i, instCol);
     }
     trunks.instanceMatrix.needsUpdate = true;
     leaves.instanceMatrix.needsUpdate = true;
+    if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
     group.add(trunks, leaves);
 
     if (Math.abs(Math.floor(startS / 100)) % 3 === 1) {
@@ -1016,7 +1195,7 @@ export class WorldStreamer {
 
   /**
    * Dense Japanese suburban & countryside corridor for Shinkansen lines
-   * with wide town/building depth (up to 210m out) + branching leafy trees!
+   * with GPU-instanced Warren river trusses, procedural houses/towers, shrubs & branching trees!
    */
   private buildShinkansenScenery(
     group: THREE.Group,
@@ -1026,6 +1205,7 @@ export class WorldStreamer {
   ): void {
     const midPt = getTrackPoint(this.route, startS + CHUNK_LENGTH * 0.5);
     const isRiver = isRiverBridgeAt(this.route, startS + 50);
+    const instCol = new THREE.Color();
 
     if (isRiver) {
       const riverWater = new THREE.Mesh(
@@ -1037,33 +1217,25 @@ export class WorldStreamer {
       riverWater.receiveShadow = true;
       group.add(riverWater);
 
+      // Single GPU InstancedMesh for all 4 procedural Warren steel bridge truss bays!
       const trussCount = 4;
+      const trusses = new THREE.InstancedMesh(this.bridgeTrussGeo, this.trussMat, trussCount);
+      trusses.castShadow = true;
+      trusses.receiveShadow = true;
       for (let i = 0; i < trussCount; i++) {
         const s = startS + (i + 0.5) * (CHUNK_LENGTH / trussCount);
         const pt = getTrackPoint(this.route, s);
         const rightX = -pt.dz;
         const rightZ = pt.dx;
 
-        const archGroup = new THREE.Group();
-        archGroup.position.set(pt.x + rightX * 2.2, pt.y, pt.z + rightZ * 2.2);
-        archGroup.rotation.y = -pt.heading;
-
-        for (const side of [-5.2, 5.2]) {
-          const beam = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 25), this.trussMat);
-          beam.position.set(side, 6.2, 0);
-          beam.castShadow = true;
-          archGroup.add(beam);
-
-          const post = new THREE.Mesh(new THREE.BoxGeometry(0.42, 6.4, 0.42), this.trussMat);
-          post.position.set(side, 3.1, 0);
-          post.castShadow = true;
-          archGroup.add(post);
-        }
-        const topCross = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.35, 0.35), this.trussMat);
-        topCross.position.set(0, 6.2, 0);
-        archGroup.add(topCross);
-        group.add(archGroup);
+        dummy.position.set(pt.x + rightX * 2.2, pt.y, pt.z + rightZ * 2.2);
+        dummy.rotation.set(0, -pt.heading, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        trusses.setMatrixAt(i, dummy.matrix);
       }
+      trusses.instanceMatrix.needsUpdate = true;
+      group.add(trusses);
       return;
     }
 
@@ -1088,14 +1260,16 @@ export class WorldStreamer {
       // Terraced Green Rice Paddies (Reisfelder) with raised earth bunds (Aze)
       const paddyMat = new THREE.MeshStandardMaterial({
         map: this.ricePbr.map,
+        normalMap: this.ricePbr.normalMap,
+        aoMap: this.ricePbr.aoMap,
+        aoMapIntensity: 0.5,
         color: this.timeOfDay === 'night' ? '#253D2A' : this.timeOfDay === 'sunset' ? '#7E9147' : '#79B34C',
-        roughness: 0.42, // Slight water-filled paddy sheen
-        metalness: 0.1,
+        roughness: 0.36, // Water-filled paddy sheen
+        metalness: 0.14,
       });
       const bundMat = new THREE.MeshStandardMaterial({ color: '#5A6D43', roughness: 0.92 });
 
       for (const side of [-1, 1]) {
-        // Don't overlap the lake if this side has a lake
         if (chunkNum % 3 === 0 && ((chunkNum % 6 === 0 && side === -1) || (chunkNum % 6 !== 0 && side === 1))) {
           continue;
         }
@@ -1112,9 +1286,9 @@ export class WorldStreamer {
         group.add(bund);
       }
 
-      // Sparse traditional rural Japanese farmhouses
+      // Sparse traditional rural Japanese pitched-roof farmhouses (GPU instanced + instanceColor)
       const farmCount = 6;
-      const farms = new THREE.InstancedMesh(this.buildingGeo, this.buildingAltMat, farmCount);
+      const farms = new THREE.InstancedMesh(this.houseGeo, this.buildingAltMat, farmCount);
       farms.castShadow = true;
       farms.receiveShadow = true;
       for (let i = 0; i < farmCount; i++) {
@@ -1124,13 +1298,16 @@ export class WorldStreamer {
         const rrz = pt.dx;
         const side = i % 2 === 0 ? -1 : 1;
         const lateral = side * (26 + rand() * 140);
-        dummy.position.set(pt.x + rrx * lateral, 3.2, pt.z + rrz * lateral);
+        dummy.position.set(pt.x + rrx * lateral, 3.6, pt.z + rrz * lateral);
         dummy.rotation.set(0, -pt.heading, 0);
-        dummy.scale.set(8 + rand() * 4, 6.4, 7 + rand() * 4);
+        dummy.scale.set(8 + rand() * 4, 7.2, 7 + rand() * 4);
         dummy.updateMatrix();
         farms.setMatrixAt(i, dummy.matrix);
+        instCol.setHSL(0.08 + rand() * 0.05, 0.15, 0.8 + rand() * 0.15);
+        farms.setColorAt(i, instCol);
       }
       farms.instanceMatrix.needsUpdate = true;
+      if (farms.instanceColor) farms.instanceColor.needsUpdate = true;
       group.add(farms);
 
       // Abundant branching leafy forests & sakura clusters along lakeshores & hillsides
@@ -1155,18 +1332,44 @@ export class WorldStreamer {
         dummy.updateMatrix();
         trunks.setMatrixAt(i, dummy.matrix);
         leaves.setMatrixAt(i, dummy.matrix);
+        instCol.setRGB(0.82 + rand() * 0.28, 0.84 + rand() * 0.24, 0.8 + rand() * 0.22);
+        leaves.setColorAt(i, instCol);
       }
       trunks.instanceMatrix.needsUpdate = true;
       leaves.instanceMatrix.needsUpdate = true;
+      if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
       group.add(trunks, leaves);
+
+      // Instanced embankment shrubs along rural Shinkansen corridor
+      const shrubCount = 26;
+      const shrubs = new THREE.InstancedMesh(this.shrubGeo, this.greenTreeMat, shrubCount);
+      shrubs.receiveShadow = true;
+      for (let i = 0; i < shrubCount; i++) {
+        const s = startS + rand() * CHUNK_LENGTH;
+        const pt = getTrackPoint(this.route, s);
+        const rrx = -pt.dz;
+        const rrz = pt.dx;
+        const lateral = (i % 2 === 0 ? -1 : 1) * (11 + rand() * 48);
+        const sc = 0.8 + rand() * 0.85;
+        dummy.position.set(pt.x + rrx * lateral, 0, pt.z + rrz * lateral);
+        dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+        dummy.scale.set(sc, sc * 0.85, sc);
+        dummy.updateMatrix();
+        shrubs.setMatrixAt(i, dummy.matrix);
+        instCol.setRGB(0.76 + rand() * 0.3, 0.84 + rand() * 0.22, 0.72 + rand() * 0.2);
+        shrubs.setColorAt(i, instCol);
+      }
+      shrubs.instanceMatrix.needsUpdate = true;
+      if (shrubs.instanceColor) shrubs.instanceColor.needsUpdate = true;
+      group.add(shrubs);
       return;
     }
 
     // Urban / Station Approach: Dense two-tier Japanese towns & suburbs extending 210m out
     const nearCount = 18;
     const farCount = 18;
-    const nearHouses = new THREE.InstancedMesh(this.buildingGeo, this.buildingMat, nearCount);
-    const farHouses = new THREE.InstancedMesh(this.buildingGeo, this.buildingAltMat, farCount);
+    const nearHouses = new THREE.InstancedMesh(this.houseGeo, this.buildingMat, nearCount);
+    const farHouses = new THREE.InstancedMesh(this.towerGeo, this.buildingAltMat, farCount);
     nearHouses.castShadow = true;
     nearHouses.receiveShadow = true;
     farHouses.receiveShadow = true;
@@ -1180,13 +1383,15 @@ export class WorldStreamer {
       const lateral = isLeft ? -(17 + rand() * 72) : 21 + rand() * 72;
       const w = 7 + rand() * 9;
       const d = 7 + rand() * 9;
-      const h = 6 + rand() * 14;
+      const h = 6 + rand() * 12;
 
       dummy.position.set(pt.x + rightX * lateral, h / 2, pt.z + rightZ * lateral);
       dummy.rotation.set(0, -pt.heading, 0);
       dummy.scale.set(w, h, d);
       dummy.updateMatrix();
       nearHouses.setMatrixAt(i, dummy.matrix);
+      instCol.setHSL(0.08 + rand() * 0.08, 0.1 + rand() * 0.1, 0.8 + rand() * 0.18);
+      nearHouses.setColorAt(i, instCol);
     }
 
     for (let i = 0; i < farCount; i++) {
@@ -1198,16 +1403,20 @@ export class WorldStreamer {
       const lateral = isLeft ? -(92 + rand() * 125) : 96 + rand() * 125;
       const w = 9 + rand() * 14;
       const d = 9 + rand() * 14;
-      const h = 7 + rand() * 20;
+      const h = 9 + rand() * 22;
 
       dummy.position.set(pt.x + rightX * lateral, h / 2, pt.z + rightZ * lateral);
       dummy.rotation.set(0, -pt.heading, 0);
       dummy.scale.set(w, h, d);
       dummy.updateMatrix();
       farHouses.setMatrixAt(i, dummy.matrix);
+      instCol.setHSL(0.56 + (rand() - 0.5) * 0.14, 0.07 + rand() * 0.08, 0.78 + rand() * 0.2);
+      farHouses.setColorAt(i, instCol);
     }
     nearHouses.instanceMatrix.needsUpdate = true;
     farHouses.instanceMatrix.needsUpdate = true;
+    if (nearHouses.instanceColor) nearHouses.instanceColor.needsUpdate = true;
+    if (farHouses.instanceColor) farHouses.instanceColor.needsUpdate = true;
     group.add(nearHouses, farHouses);
 
     const treeCount = 22;
@@ -1232,9 +1441,12 @@ export class WorldStreamer {
       dummy.updateMatrix();
       trunks.setMatrixAt(i, dummy.matrix);
       leaves.setMatrixAt(i, dummy.matrix);
+      instCol.setRGB(0.84 + rand() * 0.24, 0.86 + rand() * 0.22, 0.82 + rand() * 0.2);
+      leaves.setColorAt(i, instCol);
     }
     trunks.instanceMatrix.needsUpdate = true;
     leaves.instanceMatrix.needsUpdate = true;
+    if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
     group.add(trunks, leaves);
   }
 
@@ -1551,14 +1763,28 @@ export class WorldStreamer {
       this.scene.remove(this.planarReflector);
       this.planarReflector.dispose();
     }
+    this.sleeperGeo.dispose();
+    this.railSegGeo.dispose();
+    this.gantryGeo.dispose();
+    this.viaductPierGeo.dispose();
+    this.bridgeTrussGeo.dispose();
+    this.streetLampGeo.dispose();
+    this.lampBulbGeo.dispose();
+    this.neonSignGeo.dispose();
+    this.soundBarrierGeo.dispose();
+    this.deckGeo.dispose();
     this.treeTrunkGeo.dispose();
     this.treeLeavesGeo.dispose();
+    this.shrubGeo.dispose();
+    this.towerGeo.dispose();
+    this.houseGeo.dispose();
     this.asphaltPbr.dispose();
+    this.ballastPbr.dispose();
     this.concretePbr.dispose();
     this.grassPbr.dispose();
     this.ricePbr.dispose();
     this.tilePbr.dispose();
-    this.windowTex.dispose();
+    this.facadePbr.dispose();
     this.stopLineTex.dispose();
   }
 }

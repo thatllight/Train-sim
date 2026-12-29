@@ -1,61 +1,5 @@
 import * as THREE from 'three';
-
-function mergeGeometriesSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  let totalVerts = 0;
-  let totalIndices = 0;
-
-  for (const g of geos) {
-    totalVerts += g.attributes.position.count;
-    totalIndices += g.index ? g.index.count : g.attributes.position.count;
-  }
-
-  const positions = new Float32Array(totalVerts * 3);
-  const normals = new Float32Array(totalVerts * 3);
-  const indices = new Uint32Array(totalIndices);
-
-  let vOffset = 0;
-  let iOffset = 0;
-
-  for (const g of geos) {
-    const pos = g.attributes.position;
-    const norm = g.attributes.normal;
-    const count = pos.count;
-
-    for (let i = 0; i < count; i++) {
-      positions[(vOffset + i) * 3] = pos.getX(i);
-      positions[(vOffset + i) * 3 + 1] = pos.getY(i);
-      positions[(vOffset + i) * 3 + 2] = pos.getZ(i);
-
-      if (norm) {
-        normals[(vOffset + i) * 3] = norm.getX(i);
-        normals[(vOffset + i) * 3 + 1] = norm.getY(i);
-        normals[(vOffset + i) * 3 + 2] = norm.getZ(i);
-      }
-    }
-
-    if (g.index) {
-      const idx = g.index;
-      for (let i = 0; i < idx.count; i++) {
-        indices[iOffset + i] = idx.getX(i) + vOffset;
-      }
-      iOffset += idx.count;
-    } else {
-      for (let i = 0; i < count; i++) {
-        indices[iOffset + i] = vOffset + i;
-      }
-      iOffset += count;
-    }
-
-    vOffset += count;
-    g.dispose();
-  }
-
-  const merged = new THREE.BufferGeometry();
-  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  merged.setIndex(new THREE.BufferAttribute(indices, 1));
-  return merged;
-}
+import { mergeProceduralGeometries } from './ProceduralModels';
 
 /**
  * Creates a realistic branching 3D tree with a tapered trunk, 5 diverging limbs,
@@ -164,7 +108,31 @@ export function createLeafyTreeGeometries(): {
   }
 
   return {
-    trunkGeo: mergeGeometriesSimple(trunkParts),
-    leavesGeo: mergeGeometriesSimple(leafParts),
+    trunkGeo: mergeProceduralGeometries(trunkParts),
+    leavesGeo: mergeProceduralGeometries(leafParts),
   };
+}
+
+/**
+ * Procedural low-lying Japanese embankment shrub / hedge cluster
+ * merged into a single BufferGeometry for GPU InstancedMesh rendering.
+ */
+export function createShrubGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const blobs = [
+    { x: 0, y: 0.42, z: 0, rx: 0.65, ry: 0.48, rz: 0.62 },
+    { x: 0.42, y: 0.32, z: 0.22, rx: 0.46, ry: 0.36, rz: 0.44 },
+    { x: -0.38, y: 0.34, z: -0.18, rx: 0.48, ry: 0.38, rz: 0.46 },
+    { x: 0.1, y: 0.3, z: -0.4, rx: 0.42, ry: 0.32, rz: 0.42 },
+  ];
+
+  for (const b of blobs) {
+    const g = new THREE.IcosahedronGeometry(1.0, 1);
+    g.scale(b.rx, b.ry, b.rz);
+    g.translate(b.x, b.y, b.z);
+    g.computeVertexNormals();
+    parts.push(g);
+  }
+
+  return mergeProceduralGeometries(parts);
 }
