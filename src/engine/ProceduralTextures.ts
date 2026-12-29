@@ -788,3 +788,231 @@ export function createBuildingFacadePbr(timeOfDay: 'day' | 'sunset' | 'night'): 
     },
   };
 }
+
+/**
+ * 7) Authentic Traditional Japanese Minka / Machiya Wall PBR set:
+ *    - White/cream shikkui plaster upper walls
+ *    - Dark yakisugi cedar timber pillars, crossbeams & lower wainscoting
+ *    - Warm paper shoji sliding doors (glowing softly amber at dusk & night)
+ */
+export function createTraditionalHousePbr(
+  timeOfDay: 'day' | 'sunset' | 'night'
+): BuildingFacadePbrSet {
+  const size = 256;
+  const mk = () => {
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    return c;
+  };
+
+  const albedoCanvas = mk();
+  const roughCanvas = mk();
+  const metalCanvas = mk();
+  const emissiveCanvas = mk();
+
+  const aCtx = albedoCanvas.getContext('2d')!;
+  const rCtx = roughCanvas.getContext('2d')!;
+  const mCtx = metalCanvas.getContext('2d')!;
+  const eCtx = emissiveCanvas.getContext('2d')!;
+
+  // Warm Japanese shikkui plaster base
+  aCtx.fillStyle =
+    timeOfDay === 'night' ? '#8C857A' : timeOfDay === 'sunset' ? '#EADCC8' : '#F3ECE0';
+  aCtx.fillRect(0, 0, size, size);
+
+  // Matte plaster roughness (0.88), non-metallic
+  rCtx.fillStyle = '#E0E0E0';
+  rCtx.fillRect(0, 0, size, size);
+  mCtx.fillStyle = '#050505';
+  mCtx.fillRect(0, 0, size, size);
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, size, size);
+
+  // Lower dark yakisugi cedar wood wainscoting (bottom 35%)
+  const woodColor = timeOfDay === 'night' ? '#241B15' : '#4A3628';
+  const beamColor = timeOfDay === 'night' ? '#1B1410' : '#36261B';
+  aCtx.fillStyle = woodColor;
+  aCtx.fillRect(0, 166, size, 90);
+
+  // Vertical wooden planks on lower wainscoting
+  aCtx.fillStyle = beamColor;
+  for (let x = 0; x < size; x += 16) {
+    aCtx.fillRect(x, 166, 2, 90);
+  }
+
+  // Timber structural corner & mid pillars + horizontal lintel beams (nuki)
+  aCtx.fillStyle = beamColor;
+  for (const px of [0, 82, 170, 246]) {
+    aCtx.fillRect(px, 0, 10, size);
+  }
+  aCtx.fillRect(0, 0, size, 12);
+  aCtx.fillRect(0, 88, size, 10);
+  aCtx.fillRect(0, 162, size, 10);
+
+  // Ground-floor Shoji sliding doors (2 wide bays) with wooden kumiko lattice
+  const shojiPaper =
+    timeOfDay === 'night' ? '#FFD98E' : timeOfDay === 'sunset' ? '#FFE4A8' : '#F7F2E4';
+  const shojiGlow =
+    timeOfDay === 'night' ? '#FFCA6E' : timeOfDay === 'sunset' ? '#FFB966' : '#000000';
+
+  const drawShoji = (x: number, y: number, w: number, h: number) => {
+    // Dark wood outer frame
+    aCtx.fillStyle = beamColor;
+    aCtx.fillRect(x - 3, y - 3, w + 6, h + 6);
+
+    // Translucent rice-paper shoji pane
+    aCtx.fillStyle = shojiPaper;
+    aCtx.fillRect(x, y, w, h);
+    if (timeOfDay !== 'day') {
+      eCtx.fillStyle = shojiGlow;
+      eCtx.fillRect(x + 2, y + 2, w - 4, h - 4);
+    }
+
+    // Fine wooden kumiko grid bars
+    aCtx.fillStyle = beamColor;
+    for (let gx = x + 12; gx < x + w; gx += 12) {
+      aCtx.fillRect(gx, y, 2, h);
+    }
+    for (let gy = y + 14; gy < y + h; gy += 14) {
+      aCtx.fillRect(x, gy, w, 2);
+    }
+
+    // Slightly smoother roughness for paper/glass
+    rCtx.fillStyle = '#909090';
+    rCtx.fillRect(x, y, w, h);
+  };
+
+  // Lower-floor shoji doors & upper-floor traditional wooden lattice windows
+  drawShoji(18, 104, 58, 54);
+  drawShoji(98, 104, 66, 54);
+  drawShoji(186, 104, 54, 54);
+
+  // Upper-floor small lattice window (mushiko-mado)
+  drawShoji(28, 28, 42, 42);
+  drawShoji(188, 28, 42, 42);
+
+  // Heightfield for normal/AO relief (timber beams raised, shoji recessed)
+  const height = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const isBeam =
+        y < 12 ||
+        (y >= 88 && y < 98) ||
+        (y >= 162 && y < 172) ||
+        x < 10 ||
+        (x >= 82 && x < 92) ||
+        (x >= 170 && x < 180) ||
+        x >= 246;
+      const isShojiY = (y >= 104 && y < 158) || (y >= 28 && y < 70);
+      height[y * size + x] = isBeam ? 0.95 : isShojiY ? 0.25 : 0.65;
+    }
+  }
+
+  const map = finalizeTexture(albedoCanvas, 1, 1, true);
+  const roughnessMap = finalizeTexture(roughCanvas, 1, 1, false);
+  const metalnessMap = finalizeTexture(metalCanvas, 1, 1, false);
+  const emissiveMap = finalizeTexture(emissiveCanvas, 1, 1, true);
+  const normalMap = buildNormalMapFromHeight(height, size, 2.2);
+  normalMap.anisotropy = 8;
+  const { displacementMap, aoMap } = buildDisplacementAndAoMaps(height, size, 1, 1, 0.55);
+
+  return {
+    map,
+    normalMap,
+    roughnessMap,
+    metalnessMap,
+    emissiveMap,
+    displacementMap,
+    aoMap,
+    dispose: () => {
+      map.dispose();
+      normalMap.dispose();
+      roughnessMap.dispose();
+      metalnessMap.dispose();
+      emissiveMap.dispose();
+      displacementMap.dispose();
+      aoMap.dispose();
+    },
+  };
+}
+
+/**
+ * 8) Authentic Japanese Kawara Dark Glazed Ceramic Roof Tile PBR set:
+ *    - Ribbed charcoal-slate clay roof tiles with scalloped horizontal courses
+ *    - Crisp normal grooves & slight glazed ceramic sheen
+ */
+export function createKawaraRoofPbr(repeatX = 3, repeatY = 3): PbrTextureSet {
+  const size = 256;
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const aCtx = albedoCanvas.getContext('2d')!;
+  const aImg = aCtx.createImageData(size, size);
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+  const rImg = rCtx.createImageData(size, size);
+
+  const height = new Float32Array(size * size);
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const course = (y % 24) / 24;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const i = y * size + x;
+      const idx = i * 4;
+
+      // Curved barrel-tile vertical ribs + overlapping horizontal course step
+      const rib = Math.cos(((x % 16) / 16) * Math.PI * 2) * 0.5 + 0.5;
+      const step = course < 0.14 ? 0.15 : 0.45 + course * 0.55;
+      const weather = fbmWarped(u, v, 4, 3, 1601);
+
+      const h = rib * 0.55 + step * 0.45;
+      height[i] = h;
+
+      // Traditional Japanese ibushi-kawara smoked charcoal-blue ceramic clay
+      const shade = 44 + h * 34 + (weather - 0.5) * 14;
+      aImg.data[idx] = Math.min(255, Math.max(0, Math.round(shade * 0.94)));
+      aImg.data[idx + 1] = Math.min(255, Math.max(0, Math.round(shade * 0.98)));
+      aImg.data[idx + 2] = Math.min(255, Math.max(0, Math.round(shade * 1.1)));
+      aImg.data[idx + 3] = 255;
+
+      // Slight ceramic tile glaze sheen on raised ridges, matte in overlaps
+      const rough = 0.42 + (1 - h) * 0.44;
+      const rByte = Math.round(rough * 255);
+      rImg.data[idx] = rByte;
+      rImg.data[idx + 1] = rByte;
+      rImg.data[idx + 2] = rByte;
+      rImg.data[idx + 3] = 255;
+    }
+  }
+
+  aCtx.putImageData(aImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  const map = finalizeTexture(albedoCanvas, repeatX, repeatY, true);
+  const roughnessMap = finalizeTexture(roughCanvas, repeatX, repeatY, false);
+  const normalMap = buildNormalMapFromHeight(height, size, 3.4);
+  normalMap.repeat.set(repeatX, repeatY);
+  normalMap.anisotropy = 8;
+  const { displacementMap, aoMap } = buildDisplacementAndAoMaps(height, size, repeatX, repeatY, 0.72);
+
+  return {
+    map,
+    normalMap,
+    roughnessMap,
+    displacementMap,
+    aoMap,
+    dispose: () => {
+      map.dispose();
+      normalMap.dispose();
+      roughnessMap.dispose();
+      displacementMap.dispose();
+      aoMap.dispose();
+    },
+  };
+}

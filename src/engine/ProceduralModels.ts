@@ -349,48 +349,70 @@ export function createStreetLampGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Procedural Traditional Rural Japanese Minka / Kominka Farmhouse (unit-normalized [-0.5..+0.5]):
- * - Raised stone/wooden foundation & engawa veranda deck
- * - Timber-framed white plaster walls
- * - Wide overhanging dark kawara irimoya pitched roof with heavy ridge beam & gable ends
+ * Authentic Two-Part Traditional Japanese House (Minka / Machiya, unit-normalized [-0.5..+0.5]):
+ * Split into separate `wallGeo` (white shikkui plaster, dark cedar pillars, engawa veranda & shoji doors)
+ * and `roofGeo` (wide overhanging dark kawara ceramic hip-and-gable roof, heavy ridge & onigawara)
+ * so walls and roofs each get their own dedicated PBR materials with zero skyscraper textures!
  */
-export function createTraditionalMinkaGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
+export function createTraditionalHouseGeometries(): {
+  wallGeo: THREE.BufferGeometry;
+  roofGeo: THREE.BufferGeometry;
+} {
+  const wallParts: THREE.BufferGeometry[] = [];
+  const roofParts: THREE.BufferGeometry[] = [];
 
-  // Stone foundation & engawa wooden veranda
-  const base = new THREE.BoxGeometry(1.06, 0.1, 1.04);
-  base.translate(0, -0.45, 0);
-  parts.push(base);
+  // Stone foundation & wooden engawa veranda platform
+  const foundation = new THREE.BoxGeometry(1.04, 0.08, 0.96);
+  foundation.translate(0, -0.46, 0);
+  wallParts.push(foundation);
 
-  // Main plaster & timber house body
-  const walls = new THREE.BoxGeometry(0.88, 0.48, 0.84);
-  walls.translate(0, -0.16, 0);
-  parts.push(walls);
+  // Main plaster & timber house body (ground + upper story)
+  const mainWalls = new THREE.BoxGeometry(0.88, 0.56, 0.8);
+  mainWalls.translate(0, -0.14, 0);
+  wallParts.push(mainWalls);
 
-  // Lower sweeping veranda eaves
-  const lowerEaves = new THREE.BoxGeometry(1.16, 0.055, 1.12);
-  lowerEaves.translate(0, 0.09, 0);
-  parts.push(lowerEaves);
-
-  // Steep pitched traditional irimoya/gassho roof
-  const mainRoof = new THREE.ConeGeometry(0.86, 0.42, 4);
-  mainRoof.rotateY(Math.PI / 4);
-  mainRoof.scale(1.05, 1.0, 0.96);
-  mainRoof.translate(0, 0.31, 0);
-  parts.push(mainRoof);
-
-  // Heavy kawara ridge beam (mune) with decorative end tiles (onigawara)
-  const ridge = new THREE.BoxGeometry(0.46, 0.07, 0.09);
-  ridge.translate(0, 0.51, 0);
-  parts.push(ridge);
-
-  for (const side of [-0.24, 0.24]) {
-    const onigawara = new THREE.BoxGeometry(0.06, 0.11, 0.12);
-    onigawara.translate(side, 0.53, 0);
-    parts.push(onigawara);
+  // Wooden engawa veranda corner posts along front & back
+  for (const sx of [-0.46, 0.46]) {
+    for (const sz of [-0.44, 0.44]) {
+      const post = new THREE.BoxGeometry(0.055, 0.34, 0.055);
+      post.translate(sx, -0.25, sz);
+      wallParts.push(post);
+    }
   }
 
-  return mergeProceduralGeometries(parts);
+  // ---- Separate Dark Kawara Ceramic Roof Assembly ----
+  // Lower sweeping veranda eaves overhang (hisashi)
+  const lowerEaves = new THREE.BoxGeometry(1.18, 0.055, 1.08);
+  lowerEaves.translate(0, -0.07, 0);
+  roofParts.push(lowerEaves);
+
+  // Upper main roof eaves apron
+  const upperEaves = new THREE.BoxGeometry(1.22, 0.055, 1.1);
+  upperEaves.translate(0, 0.14, 0);
+  roofParts.push(upperEaves);
+
+  // Steep pitched traditional irimoya hipped roof
+  const mainRoof = new THREE.ConeGeometry(0.88, 0.38, 4);
+  mainRoof.rotateY(Math.PI / 4);
+  mainRoof.scale(1.08, 1.0, 0.98);
+  mainRoof.translate(0, 0.34, 0);
+  roofParts.push(mainRoof);
+
+  // Heavy kawara ceramic ridge beam (mune) with upturned onigawara end tiles
+  const ridge = new THREE.BoxGeometry(0.54, 0.075, 0.1);
+  ridge.translate(0, 0.52, 0);
+  roofParts.push(ridge);
+
+  for (const side of [-0.28, 0.28]) {
+    const onigawara = new THREE.BoxGeometry(0.07, 0.12, 0.13);
+    onigawara.translate(side, 0.55, 0);
+    roofParts.push(onigawara);
+  }
+
+  return {
+    wallGeo: mergeProceduralGeometries(wallParts),
+    roofGeo: mergeProceduralGeometries(roofParts),
+  };
 }
 
 /**
@@ -435,39 +457,4 @@ export function createToriiGateGeometry(): THREE.BufferGeometry {
   }
 
   return mergeProceduralGeometries(parts);
-}
-
-/**
- * Procedural Rugged Japanese Mountain / Forested Foothill (unit radius ~1, height ~1, base at y = 0).
- * Uses organic ridged multi-harmonic radial sculpting so instanced mountain ranges look natural!
- */
-export function createMountainGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.ConeGeometry(1.0, 1.0, 22, 10, false);
-  geo.translate(0, 0.5, 0);
-
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-
-    const h = Math.max(0, Math.min(1, y));
-    const angle = Math.atan2(z, x);
-
-    // Organic Japanese mountain ridge spurs & foothills flare
-    const flare = 1.0 + Math.pow(1.0 - h, 2.0) * 0.35;
-    const ridge =
-      1.0 +
-      Math.sin(angle * 3.0 + 0.5) * 0.16 * (1 - h * 0.5) +
-      Math.cos(angle * 5.0 - 1.1) * 0.11 +
-      Math.sin(angle * 9.0 + h * 4.0) * 0.05;
-
-    // Slightly rounded natural peak instead of razor-sharp geometric cone tip
-    const ny = h > 0.88 ? 0.88 + (h - 0.88) * 0.45 : h;
-    pos.setXYZ(i, x * flare * ridge, ny, z * flare * ridge);
-  }
-
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
 }

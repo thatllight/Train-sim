@@ -125,21 +125,6 @@ function buildMtFujiMesh(timeOfDay: TimeOfDay, rockPbr: PbrTextureSet): THREE.Gr
   cone.position.y = 185;
   fujiGroup.add(cone);
 
-  const ridgeGeo = new THREE.ConeGeometry(420, 145, 24);
-  const ridgeMat = new THREE.MeshStandardMaterial({
-    color: timeOfDay === 'day' ? '#4F6C82' : timeOfDay === 'sunset' ? '#4D3B56' : '#111A2B',
-    normalMap: rockPbr.normalMap,
-    roughness: 0.95,
-    fog: false,
-  });
-  const leftHill = new THREE.Mesh(ridgeGeo, ridgeMat);
-  leftHill.position.set(-640, 50, 180);
-  fujiGroup.add(leftHill);
-
-  const rightHill = new THREE.Mesh(ridgeGeo, ridgeMat);
-  rightHill.position.set(660, 42, 120);
-  fujiGroup.add(rightHill);
-
   return fujiGroup;
 }
 

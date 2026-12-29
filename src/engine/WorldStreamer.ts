@@ -6,21 +6,21 @@ import { createLeafyTreeGeometries, createShrubGeometry } from './ProceduralFoli
 import {
   createBridgeTrussBayGeometry,
   createCatenaryGantryGeometry,
-  createJapaneseHouseGeometry,
   createJapaneseTowerGeometry,
-  createMountainGeometry,
   createRailProfileGeometry,
   createStreetLampGeometry,
   createToriiGateGeometry,
-  createTraditionalMinkaGeometry,
+  createTraditionalHouseGeometries,
   createViaductPierGeometry,
 } from './ProceduralModels';
 import {
   createAsphaltPbr,
   createBallastPbr,
   createBuildingFacadePbr,
+  createKawaraRoofPbr,
   createSubwayTilePbr,
   createTerrainNoisePbr,
+  createTraditionalHousePbr,
   type BuildingFacadePbrSet,
   type PbrTextureSet,
 } from './ProceduralTextures';
@@ -169,10 +169,9 @@ export class WorldStreamer {
   private treeLeavesGeo: THREE.BufferGeometry;
   private shrubGeo: THREE.BufferGeometry;
   private towerGeo = createJapaneseTowerGeometry();
-  private houseGeo = createJapaneseHouseGeometry();
-  private minkaGeo = createTraditionalMinkaGeometry();
+  private tradWallGeo: THREE.BufferGeometry;
+  private tradRoofGeo: THREE.BufferGeometry;
   private toriiGeo = createToriiGateGeometry();
-  private mountainGeo = createMountainGeometry();
   // 4.8m overlapping tunnel segments every 4m -> airtight smooth curved tunnels!
   private tilePanelGeo = new THREE.BoxGeometry(0.32, 4.9, 4.85);
   private tunnelCeilingGeo = new THREE.BoxGeometry(12.2, 0.45, 4.85);
@@ -185,6 +184,8 @@ export class WorldStreamer {
   private grassPbr: PbrTextureSet;
   private ricePbr: PbrTextureSet;
   private tilePbr: PbrTextureSet;
+  private tradHousePbr: BuildingFacadePbrSet;
+  private kawaraRoofPbr: PbrTextureSet;
 
   private sleeperMat: THREE.MeshStandardMaterial;
   private railMat: THREE.MeshStandardMaterial;
@@ -193,9 +194,9 @@ export class WorldStreamer {
   private mastMat: THREE.MeshStandardMaterial;
   private buildingMat: THREE.MeshStandardMaterial;
   private buildingAltMat: THREE.MeshStandardMaterial;
-  private minkaMat: THREE.MeshStandardMaterial;
+  private tradWallMat: THREE.MeshStandardMaterial;
+  private tradRoofMat: THREE.MeshStandardMaterial;
   private toriiMat: THREE.MeshStandardMaterial;
-  private mountainMat: THREE.MeshStandardMaterial;
   private sakuraMat: THREE.MeshStandardMaterial;
   private greenTreeMat: THREE.MeshStandardMaterial;
   private trunkMat: THREE.MeshStandardMaterial;
@@ -219,13 +220,19 @@ export class WorldStreamer {
     this.timeOfDay = timeOfDay;
     this.driveMode = driveMode;
 
-    // Build realistic branching trees & embankment shrubs!
+    // Build realistic branching trees, embankment shrubs & two-part traditional Japanese houses!
     const leafy = createLeafyTreeGeometries();
     this.treeTrunkGeo = leafy.trunkGeo;
     this.treeLeavesGeo = leafy.leavesGeo;
     this.shrubGeo = createShrubGeometry();
 
+    const tradHouse = createTraditionalHouseGeometries();
+    this.tradWallGeo = tradHouse.wallGeo;
+    this.tradRoofGeo = tradHouse.roofGeo;
+
     this.facadePbr = createBuildingFacadePbr(timeOfDay);
+    this.tradHousePbr = createTraditionalHousePbr(timeOfDay);
+    this.kawaraRoofPbr = createKawaraRoofPbr(3, 3);
     this.stopLineTex = createStopLineTexture();
 
     const wetness = timeOfDay === 'night' ? 0.65 : timeOfDay === 'sunset' ? 0.5 : 0.35;
@@ -384,33 +391,34 @@ export class WorldStreamer {
       metalness: 0.62,
       envMapIntensity: 1.25,
     });
-    this.minkaMat = new THREE.MeshStandardMaterial({
-      map: this.facadePbr.map,
-      normalMap: this.facadePbr.normalMap,
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      aoMap: this.facadePbr.aoMap,
-      aoMapIntensity: 0.55,
-      color: timeOfDay === 'night' ? '#8C7A68' : timeOfDay === 'sunset' ? '#D6C2A8' : '#E8DFD1',
-      emissive: timeOfDay === 'night' ? '#FFCA78' : timeOfDay === 'sunset' ? '#FFB964' : '#000000',
-      emissiveMap: this.facadePbr.emissiveMap,
-      emissiveIntensity: timeOfDay === 'night' ? 1.4 : timeOfDay === 'sunset' ? 0.55 : 0,
-      roughness: 0.86,
-      metalness: 0.05,
+    this.tradWallMat = new THREE.MeshStandardMaterial({
+      map: this.tradHousePbr.map,
+      normalMap: this.tradHousePbr.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: this.tradHousePbr.roughnessMap,
+      aoMap: this.tradHousePbr.aoMap,
+      aoMapIntensity: 0.65,
+      emissive: timeOfDay === 'night' ? '#FFCA72' : timeOfDay === 'sunset' ? '#FFB860' : '#000000',
+      emissiveMap: this.tradHousePbr.emissiveMap,
+      emissiveIntensity: timeOfDay === 'night' ? 1.55 : timeOfDay === 'sunset' ? 0.7 : 0,
+      roughness: 1.0,
+      metalness: 0.04,
+    });
+    this.tradRoofMat = new THREE.MeshStandardMaterial({
+      map: this.kawaraRoofPbr.map,
+      normalMap: this.kawaraRoofPbr.normalMap,
+      normalScale: new THREE.Vector2(1.3, 1.3),
+      roughnessMap: this.kawaraRoofPbr.roughnessMap,
+      aoMap: this.kawaraRoofPbr.aoMap,
+      aoMapIntensity: 0.75,
+      roughness: 1.0,
+      metalness: 0.14,
+      envMapIntensity: 1.2,
     });
     this.toriiMat = new THREE.MeshStandardMaterial({
       color: timeOfDay === 'night' ? '#A8261B' : '#D9381E',
       roughness: 0.42,
       metalness: 0.08,
-    });
-    this.mountainMat = new THREE.MeshStandardMaterial({
-      map: this.grassPbr.map,
-      normalMap: this.grassPbr.normalMap,
-      normalScale: new THREE.Vector2(1.15, 1.15),
-      aoMap: this.grassPbr.aoMap,
-      aoMapIntensity: 0.6,
-      color: timeOfDay === 'night' ? '#172924' : timeOfDay === 'sunset' ? '#495E46' : '#3E6B47',
-      roughness: 0.92,
-      metalness: 0.02,
     });
 
     this.initPlanarReflector();
@@ -921,33 +929,41 @@ export class WorldStreamer {
     beach.receiveShadow = true;
     group.add(beach);
 
-    // Japanese coastal residential houses & cafés on the inland (right) side (GPU instanced + instanceColor)
+    // Authentic traditional Japanese coastal houses (shikkui plaster/shoji + dark kawara tile roof)
     const houseCount = 20;
-    const houses = new THREE.InstancedMesh(this.houseGeo, this.buildingAltMat, houseCount);
-    houses.castShadow = true;
-    houses.receiveShadow = true;
+    const houseWalls = new THREE.InstancedMesh(this.tradWallGeo, this.tradWallMat, houseCount);
+    const houseRoofs = new THREE.InstancedMesh(this.tradRoofGeo, this.tradRoofMat, houseCount);
+    houseWalls.castShadow = true;
+    houseWalls.receiveShadow = true;
+    houseRoofs.castShadow = true;
+    houseRoofs.receiveShadow = true;
     const instCol = new THREE.Color();
     for (let i = 0; i < houseCount; i++) {
       const s = startS + rand() * CHUNK_LENGTH;
       const pt = getTrackPoint(this.route, s);
       const rx = -pt.dz;
       const rz = pt.dx;
-      const lateral = 13 + rand() * 95;
-      const w = 6 + rand() * 7;
-      const d = 6 + rand() * 7;
-      const h = 5 + rand() * 8;
+      const lateral = 14 + rand() * 95;
+      const w = 7 + rand() * 5;
+      const d = 6.5 + rand() * 5;
+      const h = 5.6 + rand() * 3.2;
 
       dummy.position.set(pt.x + rx * lateral, h / 2, pt.z + rz * lateral);
       dummy.rotation.set(0, -pt.heading, 0);
       dummy.scale.set(w, h, d);
       dummy.updateMatrix();
-      houses.setMatrixAt(i, dummy.matrix);
-      instCol.setHSL(0.08 + rand() * 0.06, 0.14 + rand() * 0.12, 0.78 + rand() * 0.18);
-      houses.setColorAt(i, instCol);
+      houseWalls.setMatrixAt(i, dummy.matrix);
+      houseRoofs.setMatrixAt(i, dummy.matrix);
+      instCol.setHSL(0.08 + rand() * 0.04, 0.08 + rand() * 0.08, 0.88 + rand() * 0.12);
+      houseWalls.setColorAt(i, instCol);
+      instCol.setHSL(0.6 + rand() * 0.06, 0.08, 0.78 + rand() * 0.22);
+      houseRoofs.setColorAt(i, instCol);
     }
-    houses.instanceMatrix.needsUpdate = true;
-    if (houses.instanceColor) houses.instanceColor.needsUpdate = true;
-    group.add(houses);
+    houseWalls.instanceMatrix.needsUpdate = true;
+    houseRoofs.instanceMatrix.needsUpdate = true;
+    if (houseWalls.instanceColor) houseWalls.instanceColor.needsUpdate = true;
+    if (houseRoofs.instanceColor) houseRoofs.instanceColor.needsUpdate = true;
+    group.add(houseWalls, houseRoofs);
 
     // Branching leafy coastal pines & sakura trees + embankment shrubs (GPU instanced + instanceColor)
     const treeCount = 16;
@@ -1026,29 +1042,6 @@ export class WorldStreamer {
     lamps.instanceMatrix.needsUpdate = true;
     bulbs.instanceMatrix.needsUpdate = true;
     group.add(lamps, bulbs);
-
-    // Forested Kamakura / Shonan coastal hills along the inland (right) side
-    const hillCount = 3;
-    const hills = new THREE.InstancedMesh(this.mountainGeo, this.mountainMat, hillCount);
-    for (let i = 0; i < hillCount; i++) {
-      const s = startS + (i + 0.5) * (CHUNK_LENGTH / hillCount);
-      const pt = getTrackPoint(this.route, s);
-      const rx = -pt.dz;
-      const rz = pt.dx;
-      const lat = 175 + rand() * 115;
-      const rad = 90 + rand() * 65;
-      const h = 38 + rand() * 48;
-      dummy.position.set(pt.x + rx * lat, -2, pt.z + rz * lat);
-      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-      dummy.scale.set(rad, h, rad);
-      dummy.updateMatrix();
-      hills.setMatrixAt(i, dummy.matrix);
-      instCol.setHSL(0.35 + rand() * 0.06, 0.25, 0.75 + rand() * 0.2);
-      hills.setColorAt(i, instCol);
-    }
-    hills.instanceMatrix.needsUpdate = true;
-    if (hills.instanceColor) hills.instanceColor.needsUpdate = true;
-    group.add(hills);
 
     // Iconic Kamakurakokomae-style yellow/black Fumikiri level crossing every 200m!
     if (Math.abs(Math.floor(startS / 100)) % 2 === 1 && !this.isInsideAnyStation(startS + 50)) {
@@ -1488,24 +1481,32 @@ export class WorldStreamer {
         }
       }
 
-      // Instanced Traditional Minka Farmhouses
+      // Instanced Authentic Traditional Minka Farmhouses (plaster/shoji walls + dark kawara tile roof)
       if (minkaPlacements.length > 0) {
-        const minkas = new THREE.InstancedMesh(this.minkaGeo, this.minkaMat, minkaPlacements.length);
-        minkas.castShadow = true;
-        minkas.receiveShadow = true;
+        const minkaWalls = new THREE.InstancedMesh(this.tradWallGeo, this.tradWallMat, minkaPlacements.length);
+        const minkaRoofs = new THREE.InstancedMesh(this.tradRoofGeo, this.tradRoofMat, minkaPlacements.length);
+        minkaWalls.castShadow = true;
+        minkaWalls.receiveShadow = true;
+        minkaRoofs.castShadow = true;
+        minkaRoofs.receiveShadow = true;
         for (let i = 0; i < minkaPlacements.length; i++) {
           const m = minkaPlacements[i];
           dummy.position.set(m.x, m.h * 0.5, m.z);
           dummy.rotation.set(0, -m.heading, 0);
           dummy.scale.set(m.w, m.h, m.d);
           dummy.updateMatrix();
-          minkas.setMatrixAt(i, dummy.matrix);
-          instCol.setHSL(0.07 + rand() * 0.04, 0.16 + rand() * 0.1, 0.72 + rand() * 0.22);
-          minkas.setColorAt(i, instCol);
+          minkaWalls.setMatrixAt(i, dummy.matrix);
+          minkaRoofs.setMatrixAt(i, dummy.matrix);
+          instCol.setHSL(0.08 + rand() * 0.04, 0.08 + rand() * 0.08, 0.88 + rand() * 0.12);
+          minkaWalls.setColorAt(i, instCol);
+          instCol.setHSL(0.6 + rand() * 0.05, 0.08, 0.78 + rand() * 0.22);
+          minkaRoofs.setColorAt(i, instCol);
         }
-        minkas.instanceMatrix.needsUpdate = true;
-        if (minkas.instanceColor) minkas.instanceColor.needsUpdate = true;
-        group.add(minkas);
+        minkaWalls.instanceMatrix.needsUpdate = true;
+        minkaRoofs.instanceMatrix.needsUpdate = true;
+        if (minkaWalls.instanceColor) minkaWalls.instanceColor.needsUpdate = true;
+        if (minkaRoofs.instanceColor) minkaRoofs.instanceColor.needsUpdate = true;
+        group.add(minkaWalls, minkaRoofs);
       }
 
       // Instanced Vermilion Shinto Torii Gates
@@ -1569,42 +1570,19 @@ export class WorldStreamer {
         group.add(shrubs);
       }
 
-      // Scenic Japanese Countryside Mountain Ranges (Yama / Hakone / Alps foothills) on both sides!
-      const mtnCount = 6;
-      const mountains = new THREE.InstancedMesh(this.mountainGeo, this.mountainMat, mtnCount);
-      mountains.receiveShadow = true;
-      for (let i = 0; i < mtnCount; i++) {
-        const s = startS + (i / mtnCount) * CHUNK_LENGTH + rand() * 18;
-        const pt = getTrackPoint(this.route, s);
-        const rrx = -pt.dz;
-        const rrz = pt.dx;
-        const side = i % 2 === 0 ? -1 : 1;
-        const lateral = side * (225 + rand() * 175);
-        const radius = 115 + rand() * 110;
-        const height = 52 + rand() * 98;
-        dummy.position.set(pt.x + rrx * lateral, -3, pt.z + rrz * lateral);
-        dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-        dummy.scale.set(radius, height, radius * (0.85 + rand() * 0.35));
-        dummy.updateMatrix();
-        mountains.setMatrixAt(i, dummy.matrix);
-        // Natural Japanese cedar-green & misty blue-green mountain variation
-        instCol.setHSL(0.36 + rand() * 0.08, 0.22 + rand() * 0.14, 0.72 + rand() * 0.26);
-        mountains.setColorAt(i, instCol);
-      }
-      mountains.instanceMatrix.needsUpdate = true;
-      if (mountains.instanceColor) mountains.instanceColor.needsUpdate = true;
-      group.add(mountains);
-
       return;
     }
 
-    // Urban / Station Approach: Dense two-tier Japanese towns & suburbs extending 210m out
+    // Urban / Station Approach: Traditional Japanese neighborhood homes near track + city towers further out
     const nearCount = 18;
     const farCount = 18;
-    const nearHouses = new THREE.InstancedMesh(this.houseGeo, this.buildingMat, nearCount);
+    const nearWalls = new THREE.InstancedMesh(this.tradWallGeo, this.tradWallMat, nearCount);
+    const nearRoofs = new THREE.InstancedMesh(this.tradRoofGeo, this.tradRoofMat, nearCount);
     const farHouses = new THREE.InstancedMesh(this.towerGeo, this.buildingAltMat, farCount);
-    nearHouses.castShadow = true;
-    nearHouses.receiveShadow = true;
+    nearWalls.castShadow = true;
+    nearWalls.receiveShadow = true;
+    nearRoofs.castShadow = true;
+    nearRoofs.receiveShadow = true;
     farHouses.receiveShadow = true;
 
     for (let i = 0; i < nearCount; i++) {
@@ -1614,17 +1592,20 @@ export class WorldStreamer {
       const rightZ = pt.dx;
       const isLeft = i % 2 === 0;
       const lateral = isLeft ? -(17 + rand() * 72) : 21 + rand() * 72;
-      const w = 7 + rand() * 9;
-      const d = 7 + rand() * 9;
-      const h = 6 + rand() * 12;
+      const w = 7.5 + rand() * 5.5;
+      const d = 7 + rand() * 5;
+      const h = 5.8 + rand() * 3.6;
 
       dummy.position.set(pt.x + rightX * lateral, h / 2, pt.z + rightZ * lateral);
       dummy.rotation.set(0, -pt.heading, 0);
       dummy.scale.set(w, h, d);
       dummy.updateMatrix();
-      nearHouses.setMatrixAt(i, dummy.matrix);
-      instCol.setHSL(0.08 + rand() * 0.08, 0.1 + rand() * 0.1, 0.8 + rand() * 0.18);
-      nearHouses.setColorAt(i, instCol);
+      nearWalls.setMatrixAt(i, dummy.matrix);
+      nearRoofs.setMatrixAt(i, dummy.matrix);
+      instCol.setHSL(0.08 + rand() * 0.04, 0.08 + rand() * 0.08, 0.88 + rand() * 0.12);
+      nearWalls.setColorAt(i, instCol);
+      instCol.setHSL(0.6 + rand() * 0.05, 0.08, 0.78 + rand() * 0.22);
+      nearRoofs.setColorAt(i, instCol);
     }
 
     for (let i = 0; i < farCount; i++) {
@@ -1646,11 +1627,13 @@ export class WorldStreamer {
       instCol.setHSL(0.56 + (rand() - 0.5) * 0.14, 0.07 + rand() * 0.08, 0.78 + rand() * 0.2);
       farHouses.setColorAt(i, instCol);
     }
-    nearHouses.instanceMatrix.needsUpdate = true;
+    nearWalls.instanceMatrix.needsUpdate = true;
+    nearRoofs.instanceMatrix.needsUpdate = true;
     farHouses.instanceMatrix.needsUpdate = true;
-    if (nearHouses.instanceColor) nearHouses.instanceColor.needsUpdate = true;
+    if (nearWalls.instanceColor) nearWalls.instanceColor.needsUpdate = true;
+    if (nearRoofs.instanceColor) nearRoofs.instanceColor.needsUpdate = true;
     if (farHouses.instanceColor) farHouses.instanceColor.needsUpdate = true;
-    group.add(nearHouses, farHouses);
+    group.add(nearWalls, nearRoofs, farHouses);
 
     const treeCount = 22;
     const trunks = new THREE.InstancedMesh(this.treeTrunkGeo, this.trunkMat, treeCount);
@@ -2010,10 +1993,9 @@ export class WorldStreamer {
     this.treeLeavesGeo.dispose();
     this.shrubGeo.dispose();
     this.towerGeo.dispose();
-    this.houseGeo.dispose();
-    this.minkaGeo.dispose();
+    this.tradWallGeo.dispose();
+    this.tradRoofGeo.dispose();
     this.toriiGeo.dispose();
-    this.mountainGeo.dispose();
     this.asphaltPbr.dispose();
     this.ballastPbr.dispose();
     this.concretePbr.dispose();
@@ -2021,6 +2003,8 @@ export class WorldStreamer {
     this.ricePbr.dispose();
     this.tilePbr.dispose();
     this.facadePbr.dispose();
+    this.tradHousePbr.dispose();
+    this.kawaraRoofPbr.dispose();
     this.stopLineTex.dispose();
   }
 }
