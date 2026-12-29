@@ -83,28 +83,29 @@ const AtmosphericMotionShader = {
       float viewZ = perspectiveDepthToViewZ(rawDepth, uCameraNear, uCameraFar);
       float dist = -viewZ;
 
-      // ---- 10. Velocity Motion Blur (road/scenery smears, train/cockpit stays sharp) ----
+      // ---- 10. Velocity Motion Blur (subtle lower-peripheral speed streak, buildings & train stay razor-sharp) ----
       vec3 baseColor = texture2D(tSceneColor, vUv).rgb;
       if (uBlurStrength > 0.002) {
         vec2 centerVec = vUv - vec2(0.5, 0.52);
         float radial = length(centerVec);
         float trainMask = 1.0;
         if (uIsCockpit > 0.5) {
-          trainMask = smoothstep(1.8, 4.5, dist) * smoothstep(0.14, 0.58, radial);
+          trainMask = smoothstep(2.0, 5.0, dist) * smoothstep(0.24, 0.68, radial);
         } else {
-          float centerEllipse = length((vUv - vec2(0.5, 0.46)) * vec2(1.4, 1.8));
-          trainMask = smoothstep(0.28, 0.62, centerEllipse);
+          // Only blur close lower-edge rushing trackbed/ground, keep train & buildings sharp
+          float lowerEdge = smoothstep(0.45, 0.08, vUv.y);
+          float centerEllipse = length((vUv - vec2(0.5, 0.48)) * vec2(1.2, 1.5));
+          trainMask = smoothstep(0.36, 0.72, centerEllipse) * lowerEdge;
         }
 
         float blurAmt = uBlurStrength * trainMask;
         if (blurAmt > 0.001) {
-          vec2 dir = normalize(centerVec + vec2(0.0001)) * blurAmt * 0.022;
+          vec2 dir = normalize(centerVec + vec2(0.0001)) * blurAmt * 0.0055;
           vec3 accum = baseColor;
-          accum += texture2D(tSceneColor, clamp(vUv - dir * 0.5, 0.0, 1.0)).rgb;
-          accum += texture2D(tSceneColor, clamp(vUv - dir * 1.0, 0.0, 1.0)).rgb;
-          accum += texture2D(tSceneColor, clamp(vUv - dir * 1.6, 0.0, 1.0)).rgb;
-          accum += texture2D(tSceneColor, clamp(vUv - dir * 2.2, 0.0, 1.0)).rgb;
-          baseColor = accum * 0.2;
+          accum += texture2D(tSceneColor, clamp(vUv - dir * 0.4, 0.0, 1.0)).rgb;
+          accum += texture2D(tSceneColor, clamp(vUv - dir * 0.8, 0.0, 1.0)).rgb;
+          accum += texture2D(tSceneColor, clamp(vUv - dir * 1.2, 0.0, 1.0)).rgb;
+          baseColor = accum * 0.25;
         }
       }
 
@@ -263,7 +264,7 @@ export class PostPipeline {
     u.uSunTint.value.copy(sunTintColor);
     u.uFogEnabled.value = isSubway ? 0.0 : 1.0;
     u.uIsCockpit.value = isCockpit ? 1.0 : 0.0;
-    u.uBlurStrength.value = THREE.MathUtils.clamp((speedKmh - 35) / 265, 0, 1);
+    u.uBlurStrength.value = THREE.MathUtils.clamp((speedKmh - 95) / 215, 0, 1);
 
     this.tmpVec.copy(camera.position).addScaledVector(sunDirection, 1800).project(camera);
     const sunInFront = this.tmpVec.z < 1.0 && this.tmpVec.z > -1.0;

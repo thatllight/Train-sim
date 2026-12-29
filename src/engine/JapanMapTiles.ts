@@ -1,38 +1,66 @@
 import * as THREE from 'three';
-import { gpsToTile, gpsToWorld, JAPAN_LANDMARKS, tileBoundsWorld } from '../sim/geo';
-import type { TimeOfDay } from '../types/sim';
-
-const TILE_ZOOM = 15; // ~1.2km per tile — crisp aerial Tokyo & Tokaido detail
-const TILE_RADIUS = 2; // 5x5 grid (~6km x 6km live satellite floor around train)
+import { gpsToWorld, JAPAN_LANDMARKS } from '../sim/geo';
+import type { RouteDef, TimeOfDay } from '../types/sim';
+import { createAsphaltPbr, createTerrainNoisePbr, type PbrTextureSet } from './ProceduralTextures';
 
 /**
- * Streams 1:1 real-world Japanese aerial photography tiles from GSI Japan
- * (Geospatial Information Authority of Japan — 国土地理院 seamlessphoto, free & no API key)
- * directly underneath the 3D tracks, plus iconic Tokyo landmarks at their exact GPS locations.
+ * Provides a crisp, seamless, high-detail ground plane following the player
+ * across the 1:1 GPS Japan world (zero blurry low-res satellite smudge!),
+ * plus iconic 3D Tokyo landmarks at their exact real WGS84 GPS coordinates.
  */
 export class JapanMapTiles {
   private scene: THREE.Scene;
   private timeOfDay: TimeOfDay;
-  private tiles = new Map<string, THREE.Mesh>();
+  private groundMesh: THREE.Mesh | null = null;
+  private groundPbr: PbrTextureSet | null = null;
   private landmarksGroup = new THREE.Group();
-  private loader = new THREE.TextureLoader();
-  private lastCenterKey = '';
-  private fallbackMat: THREE.MeshStandardMaterial;
 
-  constructor(scene: THREE.Scene, timeOfDay: TimeOfDay, isSubway: boolean) {
+  constructor(scene: THREE.Scene, route: RouteDef, timeOfDay: TimeOfDay) {
     this.scene = scene;
     this.timeOfDay = timeOfDay;
-    this.loader.setCrossOrigin('anonymous');
 
-    this.fallbackMat = new THREE.MeshStandardMaterial({
-      color: timeOfDay === 'night' ? '#121821' : timeOfDay === 'sunset' ? '#495443' : '#4C6447',
-      roughness: 0.92,
-    });
-
-    if (!isSubway) {
+    if (route.environment !== 'subway') {
+      this.buildCrispGround(route);
       this.buildTokyoLandmarks();
       this.scene.add(this.landmarksGroup);
     }
+  }
+
+  private buildCrispGround(route: RouteDef): void {
+    const isUrban = route.environment === 'urban';
+    if (isUrban) {
+      // Crisp Tokyo asphalt & city block surface with cracks & wet puddles
+      this.groundPbr = createAsphaltPbr(
+        this.timeOfDay === 'night' ? '#242A34' : '#4D535E',
+        this.timeOfDay === 'night' ? 0.55 : 0.3,
+        64,
+        64
+      );
+    } else {
+      // Lush Japanese Tokaido countryside grass & terraced green fields
+      this.groundPbr = createTerrainNoisePbr(
+        this.timeOfDay === 'night' ? '#17281C' : this.timeOfDay === 'sunset' ? '#4C6438' : '#4E7D44',
+        this.timeOfDay === 'night' ? '#203524' : this.timeOfDay === 'sunset' ? '#6B7E42' : '#6F9F52',
+        72,
+        72
+      );
+    }
+
+    const mat = new THREE.MeshStandardMaterial({
+      map: this.groundPbr.map,
+      normalMap: this.groundPbr.normalMap,
+      normalScale: new THREE.Vector2(isUrban ? 0.55 : 0.2, isUrban ? 0.55 : 0.2),
+      roughnessMap: this.groundPbr.roughnessMap,
+      roughness: 1.0,
+      metalness: isUrban ? 0.06 : 0.02,
+    });
+
+    const geo = new THREE.PlaneGeometry(3600, 3600);
+    this.groundMesh = new THREE.Mesh(geo, mat);
+    this.groundMesh.rotation.x = -Math.PI / 2;
+    this.groundMesh.position.y = -0.05;
+    this.groundMesh.receiveShadow = true;
+    this.scene.add(this.groundMesh);
   }
 
   private buildTokyoLandmarks(): void {
@@ -130,93 +158,22 @@ export class JapanMapTiles {
     this.landmarksGroup.add(tocho);
   }
 
-  public update(lat: number, lon: number, isSubway: boolean): void {
-    if (isSubway) return;
-
-    const { tx, ty } = gpsToTile(lat, lon, TILE_ZOOM);
-    const centerKey = `${tx}_${ty}`;
-    if (centerKey === this.lastCenterKey) return;
-    this.lastCenterKey = centerKey;
-
-    const needed = new Set<string>();
-    for (let dx = -TILE_RADIUS; dx <= TILE_RADIUS; dx++) {
-      for (let dy = -TILE_RADIUS; dy <= TILE_RADIUS; dy++) {
-        needed.add(`${tx + dx}_${ty + dy}`);
-      }
-    }
-
-    // Dispose tiles outside active 5x5 satellite window
-    for (const [key, mesh] of this.tiles.entries()) {
-      if (!needed.has(key)) {
-        this.scene.remove(mesh);
-        mesh.geometry.dispose();
-        const mat = mesh.material as THREE.MeshStandardMaterial;
-        if (mat !== this.fallbackMat) {
-          mat.map?.dispose();
-          mat.dispose();
-        }
-        this.tiles.delete(key);
-      }
-    }
-
-    // Load missing 1:1 satellite tiles from GSI Japan (国土地理院)
-    for (const key of needed) {
-      if (this.tiles.has(key)) continue;
-      const [sx, sy] = key.split('_').map(Number);
-      const bounds = tileBoundsWorld(sx, sy, TILE_ZOOM);
-
-      const geo = new THREE.PlaneGeometry(bounds.widthM + 1.5, bounds.heightM + 1.5);
-      const mesh = new THREE.Mesh(geo, this.fallbackMat);
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(bounds.centerX, -0.05, bounds.centerZ);
-      mesh.receiveShadow = true;
-
-      this.tiles.set(key, mesh);
-      this.scene.add(mesh);
-
-      const gsiUrl = `https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/${TILE_ZOOM}/${sx}/${sy}.jpg`;
-      this.loader.load(
-        gsiUrl,
-        (tex) => {
-          if (!this.tiles.has(key)) {
-            tex.dispose();
-            return;
-          }
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.anisotropy = 4;
-          const tint =
-            this.timeOfDay === 'night'
-              ? '#4B5A75'
-              : this.timeOfDay === 'sunset'
-                ? '#E8C4A8'
-                : '#FFFFFF';
-          mesh.material = new THREE.MeshStandardMaterial({
-            map: tex,
-            color: tint,
-            roughness: 0.92,
-            metalness: 0.02,
-          });
-        },
-        undefined,
-        () => {
-          // Graceful fallback: keep procedural ground tint if offline/blocked
-        }
-      );
-    }
+  public update(playerX: number, playerZ: number): void {
+    if (!this.groundMesh || !this.groundPbr) return;
+    // Snap ground mesh smoothly in 60m world increments so textures stay world-locked without sliding!
+    const snap = 56.25; // 3600 / 64 = exact texture tile size
+    const gx = Math.round(playerX / snap) * snap;
+    const gz = Math.round(playerZ / snap) * snap;
+    this.groundMesh.position.set(gx, -0.05, gz);
   }
 
   public dispose(): void {
-    for (const mesh of this.tiles.values()) {
-      this.scene.remove(mesh);
-      mesh.geometry.dispose();
-      const mat = mesh.material as THREE.MeshStandardMaterial;
-      if (mat !== this.fallbackMat) {
-        mat.map?.dispose();
-        mat.dispose();
-      }
+    if (this.groundMesh) {
+      this.scene.remove(this.groundMesh);
+      this.groundMesh.geometry.dispose();
+      (this.groundMesh.material as THREE.Material).dispose();
     }
-    this.tiles.clear();
+    this.groundPbr?.dispose();
     this.scene.remove(this.landmarksGroup);
-    this.fallbackMat.dispose();
   }
 }

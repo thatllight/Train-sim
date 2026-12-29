@@ -96,6 +96,76 @@ function createSculptedCarBodyGeometry(width: number, height: number, length: nu
 }
 
 /**
+ * Generates a smooth, high-poly lofted N700S Shinkansen aerodynamic duckbill nose
+ * extending from z = 0 (flush with main carbody) forward to z = -noseLength!
+ */
+function createShinkansenNoseGeometry(
+  width: number,
+  height: number,
+  noseLength: number
+): THREE.BufferGeometry {
+  const rings = 22;
+  const segs = 24;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const hw = width * 0.5 + 0.06; // matches ExtrudeGeometry bevel outer edge
+  const bodyH = height;
+
+  for (let r = 0; r <= rings; r++) {
+    const t = r / rings; // 0 = rear seam (flush with body), 1 = aerodynamic nose tip
+    const z = -t * noseLength;
+
+    // Width tapers smoothly with N700S aero-double-wing profile
+    const widthScale = Math.pow(1 - Math.pow(t, 1.85), 0.55);
+    // Roof drops steeply over the cockpit (t=0.25..0.55) then flattens into the duckbill snout
+    const roofDrop =
+      t < 0.25
+        ? t * 0.22
+        : 0.055 + Math.pow((t - 0.25) / 0.75, 1.15) * 0.72;
+    const hTop = Math.max(0.28, bodyH * (1 - roofDrop));
+    // Lower chin curves gently upward at the very tip
+    const hBot = Math.pow(t, 2.8) * 0.34;
+    const ringH = Math.max(0.12, hTop - hBot);
+    const ringHalfW = Math.max(0.08, hw * widthScale);
+
+    for (let s = 0; s <= segs; s++) {
+      const a = (s / segs) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+
+      // Superellipse cross-section: flat bottom, gently rounded sides & sleek crown
+      const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 0.72) * ringHalfW;
+      const rawY = Math.sign(sa) * Math.pow(Math.abs(sa), 0.78);
+      const sy = hBot + (rawY * 0.5 + 0.5) * ringH;
+
+      positions.push(sx, sy, z);
+      uvs.push(s / segs, t);
+    }
+  }
+
+  const stride = segs + 1;
+  for (let r = 0; r < rings; r++) {
+    for (let s = 0; s < segs; s++) {
+      const a = r * stride + s;
+      const b = a + 1;
+      const c = (r + 1) * stride + s;
+      const d = c + 1;
+      indices.push(a, b, d);
+      indices.push(a, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
  * Builds a detailed high-poly bogie truck with wheel arches, axle boxes,
  * suspension springs, and 4 separate spinning steel wheels.
  */
@@ -319,7 +389,8 @@ export function buildTrainConsist(
     }
 
     // Sculpted beveled high-poly main body
-    const noseOffset = spec.noseStyle === 'shinkansen' && (isLead || isTail) ? 3.8 : 0;
+    const noseLen = spec.noseStyle === 'shinkansen' ? 7.4 : 0;
+    const noseOffset = spec.noseStyle === 'shinkansen' && (isLead || isTail) ? noseLen : 0;
     const mainLen = L - 0.55 - noseOffset;
     const bodyGeo = createSculptedCarBodyGeometry(W, H - 0.72, mainLen);
     const mainBody = new THREE.Mesh(bodyGeo, bodyMat);
@@ -421,59 +492,63 @@ export function buildTrainConsist(
       }
     }
 
+    // Helper to build a sleek N700S aerodynamic nose assembly pointing along -Z
+    const buildN700SNose = (isRearTail: boolean) => {
+      const noseGroup = new THREE.Group();
+      const noseGeo = createShinkansenNoseGeometry(W, H - 0.72, noseLen);
+      const noseMesh = new THREE.Mesh(noseGeo, bodyMat);
+      noseMesh.position.y = 0.82;
+      noseMesh.castShadow = true;
+      noseMesh.receiveShadow = true;
+      noseGroup.add(noseMesh);
+
+      // Swept panoramic tinted cockpit windshield sitting cleanly on the upper slope
+      const canopy = new THREE.Mesh(
+        new THREE.BoxGeometry(W * 0.68, 0.52, 1.95),
+        darkGlassMat
+      );
+      canopy.position.set(0, 2.74, -2.05);
+      canopy.rotation.x = -0.34;
+      noseGroup.add(canopy);
+
+      // Sweeping JR Central twin blue aero side stripes tapering along the duckbill nose
+      for (const side of [-1, 1]) {
+        const aeroStripe = new THREE.Mesh(
+          new THREE.BoxGeometry(0.06, 0.24, noseLen * 0.62),
+          accentMat
+        );
+        aeroStripe.position.set(side * (W * 0.44), 1.72, -noseLen * 0.3);
+        aeroStripe.rotation.y = side * -0.14;
+        noseGroup.add(aeroStripe);
+
+        // Recessed LED headlight / taillight pods on the N700S cheeks
+        const pod = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.72), bogieMat);
+        pod.position.set(side * 0.92, 2.02, -3.55);
+        pod.rotation.y = side * -0.18;
+        pod.rotation.x = -0.22;
+        noseGroup.add(pod);
+
+        const lamp = new THREE.Mesh(
+          new THREE.BoxGeometry(0.32, 0.11, 0.52),
+          isRearTail ? taillightMat : headlightMat
+        );
+        lamp.position.set(side * 0.92, 2.05, -3.65);
+        lamp.rotation.y = side * -0.18;
+        lamp.rotation.x = -0.22;
+        noseGroup.add(lamp);
+        if (!isRearTail) headlightMeshes.push(lamp);
+      }
+
+      return noseGroup;
+    };
+
     // Lead car front face / aerodynamic nose
     if (isLead) {
       const frontZ = -L / 2 + 0.2;
       if (spec.noseStyle === 'shinkansen') {
-        // High-poly sculpted N700S aerodynamic duckbill nose (Lathe/Sphere blend)
-        const noseCone = new THREE.Mesh(
-          new THREE.SphereGeometry(W * 0.51, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.52),
-          bodyMat
-        );
-        noseCone.rotation.x = -Math.PI / 2;
-        noseCone.scale.set(1.0, 1.42, 0.78);
-        noseCone.position.set(0, 1.62, frontZ + 4.0);
-        noseCone.castShadow = true;
-        car.add(noseCone);
-
-        const noseTip = new THREE.Mesh(
-          new THREE.SphereGeometry(W * 0.34, 20, 14),
-          bodyMat
-        );
-        noseTip.scale.set(1.0, 0.52, 2.2);
-        noseTip.position.set(0, 1.38, frontZ + 1.45);
-        noseTip.castShadow = true;
-        car.add(noseTip);
-
-        // Flush aerodynamic tinted cockpit glass canopy
-        const canopy = new THREE.Mesh(
-          new THREE.SphereGeometry(W * 0.36, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.45),
-          darkGlassMat
-        );
-        canopy.rotation.x = -Math.PI * 0.34;
-        canopy.scale.set(1.0, 1.15, 0.55);
-        canopy.position.set(0, 2.58, frontZ + 3.15);
-        car.add(canopy);
-
-        // Sweeping JR Central blue nose stripe
-        const noseStripe = new THREE.Mesh(
-          new THREE.BoxGeometry(W * 0.9, 0.16, 2.9),
-          accentMat
-        );
-        noseStripe.position.set(0, 1.56, frontZ + 2.45);
-        car.add(noseStripe);
-
-        // Recessed LED headlight assemblies
-        for (const side of [-1, 1]) {
-          const housing = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.26), bogieMat);
-          housing.position.set(side * 0.86, 1.88, frontZ + 1.3);
-          car.add(housing);
-
-          const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.28), headlightMat);
-          hl.position.set(side * 0.86, 1.88, frontZ + 1.28);
-          car.add(hl);
-          headlightMeshes.push(hl);
-        }
+        const leadNose = buildN700SNose(false);
+        leadNose.position.z = mainBody.position.z - mainLen * 0.5 + 0.04;
+        car.add(leadNose);
       } else if (spec.noseStyle === 'commuter') {
         // JR East E235 iconic black glass face with glowing Yamanote green bezel
         const greenFrame = new THREE.Mesh(
@@ -544,13 +619,20 @@ export function buildTrainConsist(
       }
     }
 
-    // HDR Tail lights on last car
+    // Tail car aerodynamic rear nose (Shinkansen) or HDR Tail lights
     if (isTail) {
-      const backZ = L / 2 - 0.25;
-      for (const side of [-1, 1]) {
-        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.12), taillightMat);
-        tl.position.set(side * 0.82, 1.52, backZ + 0.08);
-        car.add(tl);
+      if (spec.noseStyle === 'shinkansen') {
+        const tailNose = buildN700SNose(true);
+        tailNose.rotation.y = Math.PI;
+        tailNose.position.z = mainBody.position.z + mainLen * 0.5 - 0.04;
+        car.add(tailNose);
+      } else {
+        const backZ = L / 2 - 0.25;
+        for (const side of [-1, 1]) {
+          const tl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.12), taillightMat);
+          tl.position.set(side * 0.82, 1.52, backZ + 0.08);
+          car.add(tl);
+        }
       }
     }
 

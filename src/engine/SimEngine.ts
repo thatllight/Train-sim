@@ -100,9 +100,9 @@ export class SimEngine {
       },
     });
 
-    // Environment (14° warm sun + 1:1 GPS Mt. Fuji), 1:1 GSI Japan Satellite Tiles, World Streamer, High-Poly Train & Cockpit
+    // Environment (14° warm sun + 1:1 GPS Mt. Fuji), Crisp 3D Ground & Real Tokyo Landmarks, World Streamer, High-Poly Train & Cockpit
     this.envRig = createEnvironment(this.scene, routeDef, config.timeOfDay);
-    this.mapTiles = new JapanMapTiles(this.scene, config.timeOfDay, routeDef.environment === 'subway');
+    this.mapTiles = new JapanMapTiles(this.scene, routeDef, config.timeOfDay);
     this.worldStreamer = new WorldStreamer(this.scene, routeDef, config.timeOfDay);
     this.trainRig = buildTrainConsist(
       trainSpec,
@@ -142,7 +142,7 @@ export class SimEngine {
     this.postPipeline = new PostPipeline(this.renderer, this.scene, this.camera, width, height);
 
     const startPt = getTrackPoint(routeDef, this.physics.distanceM);
-    this.mapTiles.update(startPt.lat, startPt.lon, routeDef.environment === 'subway');
+    this.mapTiles.update(startPt.x, startPt.z);
     this.updateTrainTransform();
     this.updateCamera(0, 0.016);
     this.bindEvents();
@@ -157,7 +157,7 @@ export class SimEngine {
     this.worldStreamer.update(this.physics.distanceM);
     const routeDef = ROUTES[this.config.routeId];
     const pt = getTrackPoint(routeDef, this.physics.distanceM);
-    this.mapTiles.update(pt.lat, pt.lon, routeDef.environment === 'subway');
+    this.mapTiles.update(pt.x, pt.z);
     this.updateTrainTransform();
     this.emitHudSnapshot();
   }
@@ -459,7 +459,7 @@ export class SimEngine {
       // Step simulation
       this.physics.update(dt);
       const curPt = getTrackPoint(routeDef, this.physics.distanceM);
-      this.mapTiles.update(curPt.lat, curPt.lon, routeDef.environment === 'subway');
+      this.mapTiles.update(curPt.x, curPt.z);
       this.worldStreamer.update(this.physics.distanceM);
       this.updateTrainTransform();
       this.trainRig.updateDynamic(this.physics.speedMs, dt, this.physics.notch, now * 0.001);

@@ -25,22 +25,31 @@ function mulberry32(seed: number): () => number {
 
 function createWindowTexture(timeOfDay: TimeOfDay): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 256;
+  canvas.width = 256;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = timeOfDay === 'night' ? '#171D28' : '#3C4655';
-  ctx.fillRect(0, 0, 128, 256);
+
+  // Realistic Japanese light concrete / glass facade in daytime, deep architectural slate at night
+  ctx.fillStyle =
+    timeOfDay === 'night' ? '#1E2533' : timeOfDay === 'sunset' ? '#B9B0A8' : '#CFD6DE';
+  ctx.fillRect(0, 0, 256, 512);
 
   const rand = mulberry32(42);
-  for (let y = 10; y < 246; y += 16) {
-    for (let x = 8; x < 120; x += 18) {
-      const lit = rand() < (timeOfDay === 'night' ? 0.68 : timeOfDay === 'sunset' ? 0.35 : 0.08);
+  for (let y = 12; y < 500; y += 28) {
+    // Horizontal concrete floor slab / balcony ledge
+    ctx.fillStyle =
+      timeOfDay === 'night' ? '#151B26' : timeOfDay === 'sunset' ? '#998E86' : '#AEB8C4';
+    ctx.fillRect(0, y + 18, 256, 5);
+
+    for (let x = 10; x < 246; x += 28) {
+      const lit = rand() < (timeOfDay === 'night' ? 0.62 : timeOfDay === 'sunset' ? 0.32 : 0.04);
       if (lit) {
-        ctx.fillStyle = rand() > 0.35 ? '#FFE59E' : '#B9E2FF';
+        ctx.fillStyle = rand() > 0.35 ? '#FFE5A0' : '#C8E6FF';
       } else {
-        ctx.fillStyle = timeOfDay === 'night' ? '#0F141D' : '#62748A';
+        ctx.fillStyle =
+          timeOfDay === 'night' ? '#111722' : timeOfDay === 'sunset' ? '#4F6075' : '#4C6A87';
       }
-      ctx.fillRect(x, y, 11, 9);
+      ctx.fillRect(x, y, 18, 16);
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -120,8 +129,8 @@ export class WorldStreamer {
   private mastPoleGeo = new THREE.BoxGeometry(0.24, 6.4, 0.24);
   private mastBeamGeo = new THREE.BoxGeometry(9.6, 0.22, 0.22);
   private pillarGeo = new THREE.BoxGeometry(1.5, 11.5, 1.5);
-  private treeTrunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 2.8, 6);
-  private treeCrownGeo = new THREE.DodecahedronGeometry(2.2, 0);
+  private treeTrunkGeo = new THREE.CylinderGeometry(0.18, 0.34, 3.2, 8);
+  private treeCrownGeo = new THREE.IcosahedronGeometry(2.1, 2);
   private buildingGeo = new THREE.BoxGeometry(1, 1, 1);
   private tilePanelGeo = new THREE.BoxGeometry(0.25, 4.2, 9.6);
   private tunnelLightGeo = new THREE.BoxGeometry(0.45, 0.12, 3.2);
